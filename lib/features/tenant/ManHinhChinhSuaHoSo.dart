@@ -382,11 +382,8 @@ class _ManHinhChinhSuaHoSoState extends State<ManHinhChinhSuaHoSo> {
     final bienSoCtrl = TextEditingController(
       text: phuongTienHienTai?['bien_so_xe']?.toString() ?? '',
     );
-    String loaiXeSelected =
-        phuongTienHienTai?['loai_xe']?.toString() ?? 'Xe máy';
-
-    final dsLoaiXe = ['Xe máy', 'Xe tay ga', 'Xe số', 'Xe điện', 'Xe đạp điện'];
-    if (!dsLoaiXe.contains(loaiXeSelected)) dsLoaiXe.add(loaiXeSelected);
+    String loaiXeSelected = 'Xe máy';
+    final dsLoaiXe = ['Xe máy'];
 
     bool isSubmitting = false;
 

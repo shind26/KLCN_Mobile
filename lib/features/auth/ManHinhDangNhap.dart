@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:nhatro_kieugiang/core/services/DichVuSms.dart';
 import 'package:nhatro_kieugiang/core/services/DichVuXacThuc.dart';
+import 'package:nhatro_kieugiang/data/models/MoHinhHopDong.dart';
 import 'package:nhatro_kieugiang/data/models/MoHinhNguoiDung.dart';
 import 'package:nhatro_kieugiang/features/auth/ManHinhDoiMatKhauLanDau.dart';
 import 'package:nhatro_kieugiang/features/tenant/ManHinhBanGiaoVaCapNhatHoSo.dart';
@@ -482,26 +483,6 @@ class _LoginScreenState extends State<LoginScreen>
   }
 
   Future<void> _kiemTraVaDieuHuong(UserModel user) async {
-    // Kiểm tra trực tiếp trạng thái tài khoản từ Supabase
-    try {
-      final db = Supabase.instance.client;
-      final accRes = await db
-          .from('tai_khoan')
-          .select('trang_thai')
-          .eq('ma_tai_khoan', user.maTaiKhoan)
-          .maybeSingle();
-      final st = (accRes?['trang_thai']?.toString() ?? '').trim();
-      if (st.toLowerCase() == 'tamkhoa') {
-        await AuthService.logout();
-        if (!mounted) return;
-        setState(() {
-          _isLoading = false;
-          _errorMessage = 'Tài khoản đang bị tạm khóa. Vui lòng liên hệ BQL: 0328.004.663 để được hỗ trợ!';
-        });
-        return;
-      }
-    } catch (_) {}
-
     // Nếu là Admin hoặc Quản lý: vào thẳng giao diện tương ứng
     if (user.isAdmin || user.vaiTro.toLowerCase() == 'quanly') {
       Navigator.pushAndRemoveUntil(
@@ -514,35 +495,33 @@ class _LoginScreenState extends State<LoginScreen>
       return;
     }
 
+    Map<String, dynamic>? currentKt;
+    Map<String, dynamic>? hdRow;
+
     try {
       final db = Supabase.instance.client;
-      // 1. Tìm thông tin khách thuê tương ứng với tài khoản
-      Map<String, dynamic>? ktRes;
-      if (user.maTaiKhoan.isNotEmpty) {
-        try {
-          ktRes = await db
+      // 1. Tìm thông tin khách thuê tương ứng với tài khoản (gộp truy vấn OR tăng tốc)
+      try {
+        final filterParts = <String>[
+          if (user.maTaiKhoan.isNotEmpty) 'ma_tai_khoan.eq.${user.maTaiKhoan}',
+          if (user.tenDangNhap.isNotEmpty) 'so_dt.eq.${user.tenDangNhap}',
+        ];
+        if (filterParts.isNotEmpty) {
+          final ktList = await db
               .from('khach_thue')
               .select()
-              .eq('ma_tai_khoan', user.maTaiKhoan)
-              .maybeSingle();
-        } catch (_) {}
-      }
-      if (ktRes == null && user.tenDangNhap.isNotEmpty) {
-        try {
-          ktRes = await db
-              .from('khach_thue')
-              .select()
-              .eq('so_dt', user.tenDangNhap)
-              .maybeSingle();
-        } catch (_) {}
-      }
+              .or(filterParts.join(','))
+              .limit(1);
+          if (ktList.isNotEmpty) {
+            currentKt = ktList.first;
+          }
+        }
+      } catch (_) {}
 
-      final currentKt = ktRes;
       if (currentKt != null) {
         final maKhach = currentKt['ma_khach']?.toString() ?? '';
 
         // 2. Tìm hợp đồng của khách thuê (kể cả đã bàn giao hay chưa)
-        Map<String, dynamic>? hdRow;
         String? vaiTroFromCthd;
 
         try {
@@ -705,8 +684,8 @@ class _LoginScreenState extends State<LoginScreen>
                 maKhach: maKhach,
                 maHopDong: hdRow?['ma_hop_dong']?.toString() ?? '',
                 maPhong: hdRow?['ma_phong']?.toString() ??
-                    (currentKt['ma_phong']?.toString() ?? ''),
-                khachThueData: currentKt,
+                    (currentKt!['ma_phong']?.toString() ?? ''),
+                khachThueData: currentKt!,
                 isNguoiDaiDien: isDaiDien,
               ),
             ),
@@ -719,11 +698,18 @@ class _LoginScreenState extends State<LoginScreen>
     }
 
     if (!mounted) return;
-    // Đăng nhập hợp lệ: Chuyển thẳng vào Trang Chủ ngay lập tức
+    // Đăng nhập hợp lệ: Chuyển thẳng vào Trang Chủ ngay lập tức kèm hợp đồng và thông tin đã nạp sẵn
     Navigator.pushAndRemoveUntil(
       context,
       MaterialPageRoute(
-        builder: (_) => TenantHomeScreen(tenantName: user.tenHienThi),
+        builder: (_) => TenantHomeScreen(
+          tenantName: user.tenHienThi,
+          roomNumber: hdRow?['ma_phong']?.toString() ??
+              currentKt?['ma_phong']?.toString(),
+          initialContract:
+              hdRow != null ? HopDongModel.fromJson(hdRow) : null,
+          initialTenantData: currentKt,
+        ),
       ),
       (route) => false,
     );

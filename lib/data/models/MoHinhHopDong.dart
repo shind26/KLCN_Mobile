@@ -59,6 +59,26 @@ class HopDongModel {
     );
   }
 
+  Map<String, dynamic> toJson() {
+    return {
+      'ma_hop_dong': maHopDong,
+      'ngay_bd': ngayBd,
+      'ngay_kt': ngayKt,
+      'tien_dat_coc': tienDatCoc,
+      'gia_thue_thoa_thuan': giaThueThaoThuan,
+      'chu_ky_thu_tien': chuKyThuTien,
+      'trang_thai': trangThai,
+      'ma_phong': maPhong,
+      'ma_khach_dai_dien': maKhachDaiDien,
+      'ngay_ky': ngayKy,
+      'da_xac_nhan_ban_giao': daXacNhanBanGiao,
+      'ngay_xac_nhan_ban_giao': ngayXacNhanBanGiao,
+      'ghi_chu_ban_giao': ghiChuBanGiao,
+      'chu_ky_ben_a': chuKyBenA,
+      'chu_ky_ben_b': chuKyBenB,
+    };
+  }
+
   /// Số ngày còn lại đến ngày kết thúc hợp đồng
   int get soNgayConLai {
     try {

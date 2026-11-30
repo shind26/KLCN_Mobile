@@ -238,17 +238,7 @@ class _ManHinhDoiMatKhauLanDauState extends State<ManHinhDoiMatKhauLanDau> {
         backgroundColor: Colors.white,
         elevation: 0,
         centerTitle: true,
-        leading: TextButton(
-          onPressed: () => Navigator.pop(context, false), // Bỏ qua
-          child: const Text(
-            'Bỏ qua',
-            style: TextStyle(
-              color: Color(0xFF64748B),
-              fontSize: 13,
-              fontWeight: FontWeight.w500,
-            ),
-          ),
-        ),
+        automaticallyImplyLeading: false,
         title: const Text(
           'Đổi mật khẩu lần đầu',
           style: TextStyle(

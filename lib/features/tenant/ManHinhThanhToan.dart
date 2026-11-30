@@ -654,23 +654,60 @@ Nội dung: ${widget.hoaDon.noiDungChuyenKhoan}''';
         debugPrint('[PHIEU_THU] Lỗi lưu phiếu thu: $ePt');
       }
 
-      // Tự động mở lại tài khoản về HoatDong trên Supabase khi thanh toán hoàn tất
-      final curUser = AuthService.currentUser;
-      if (curUser != null && curUser.maTaiKhoan.isNotEmpty) {
-        try {
+      // Tự động mở lại tài khoản về HoatDong cho tất cả thành viên phòng (đại diện & ở cùng) khi thanh toán hoàn tất
+      try {
+        final allKhachIds = <String>{};
+        final hdRow = await db
+            .from('hop_dong')
+            .select('ma_khach_dai_dien')
+            .eq('ma_hop_dong', widget.hoaDon.maHopDong)
+            .maybeSingle();
+        final daiDien = hdRow?['ma_khach_dai_dien']?.toString();
+        if (daiDien != null && daiDien.isNotEmpty) allKhachIds.add(daiDien);
+
+        final ctList = await db
+            .from('chi_tiet_hop_dong_khach_thue')
+            .select('ma_khach')
+            .eq('ma_hop_dong', widget.hoaDon.maHopDong);
+        for (final c in (ctList as List)) {
+          final k = c['ma_khach']?.toString();
+          if (k != null && k.isNotEmpty) allKhachIds.add(k);
+        }
+
+        final allAccountIds = <String>{};
+        final curUser = AuthService.currentUser;
+        if (curUser != null && curUser.maTaiKhoan.isNotEmpty) {
+          allAccountIds.add(curUser.maTaiKhoan);
+        }
+
+        if (allKhachIds.isNotEmpty) {
+          final ktList = await db
+              .from('khach_thue')
+              .select('ma_tai_khoan')
+              .inFilter('ma_khach', allKhachIds.toList());
+          for (final a in (ktList as List)) {
+            final tk = a['ma_tai_khoan']?.toString();
+            if (tk != null && tk.isNotEmpty) allAccountIds.add(tk);
+          }
+        }
+
+        if (allAccountIds.isNotEmpty) {
           await db
               .from('tai_khoan')
               .update({'trang_thai': 'HoatDong'})
-              .eq('ma_tai_khoan', curUser.maTaiKhoan);
-          AuthService.currentUserNotifier.value = curUser.copyWith(
-            trangThai: 'HoatDong',
-          );
+              .inFilter('ma_tai_khoan', allAccountIds.toList())
+              .eq('trang_thai', 'TamKhoa');
+          if (curUser != null && curUser.trangThai == 'TamKhoa') {
+            AuthService.currentUserNotifier.value = curUser.copyWith(
+              trangThai: 'HoatDong',
+            );
+          }
           debugPrint(
-            '[AUTO_UNLOCK] Đã mở lại HoatDong cho tài khoản ${curUser.maTaiKhoan}',
+            '[AUTO_UNLOCK] Đã mở lại HoatDong cho tất cả thành viên phòng $allAccountIds sau khi thanh toán',
           );
-        } catch (eTk) {
-          debugPrint('[AUTO_UNLOCK] Lỗi mở lại tài khoản: $eTk');
         }
+      } catch (eTk) {
+        debugPrint('[AUTO_UNLOCK] Lỗi mở lại tài khoản cho các thành viên: $eTk');
       }
 
       if (mounted) widget.onPaymentSuccess?.call(_soTienCanThanhToan);
@@ -685,14 +722,17 @@ Nội dung: ${widget.hoaDon.noiDungChuyenKhoan}''';
 
     // 📲 4. ĐẨY THÔNG BÁO XUỐNG THANH TRẠNG THÁI (ĐỢT 1 VÀ ĐỢT 2 ĐỀU HIỆN)
     try {
+      final bool isDot2 = _isPayingRemainingDebt || _installmentStep == 2;
       final String tieuDeThongBao = isAllOrStep2
-          ? (_isPayingRemainingDebt
+          ? (isDot2
                 ? '🎉 Đã tất toán Đợt 2 thành công!'
                 : '🎉 Thanh toán hóa đơn thành công!')
           : '💵 Thanh toán Đợt 1 thành công!';
 
       final String noiDungThongBao = isAllOrStep2
-          ? 'Bạn đã thanh toán xong Đợt 2 (${FormatUtils.currency(_soTienCanThanhToan.toDouble())}). Hóa đơn kỳ ${widget.hoaDon.thangNam} đã được quyết toán đủ.'
+          ? (isDot2
+                ? 'Bạn đã thanh toán xong Đợt 2 (${FormatUtils.currency(_soTienCanThanhToan.toDouble())}). Hóa đơn kỳ ${widget.hoaDon.thangNam} đã được quyết toán đủ.'
+                : 'Bạn đã thanh toán toàn bộ hóa đơn (${FormatUtils.currency(_soTienCanThanhToan.toDouble())}). Hóa đơn kỳ ${widget.hoaDon.thangNam} đã được quyết toán đủ.')
           : 'Đã thanh toán Đợt 1 (${FormatUtils.currency(_soTienCanThanhToan.toDouble())}). Hạn nộp Đợt 2: Ngày 15 giữa tháng ($_hanChotDot2Formatted).';
 
       // Dùng tag kèm timestamp để không bị Android chặn trùng lặp

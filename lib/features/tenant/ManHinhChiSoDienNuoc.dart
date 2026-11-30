@@ -594,8 +594,8 @@ class _MeterReadingScreenState extends State<MeterReadingScreen>
               '• Thời gian gửi: $ngayGui\n'
               '• Số điện nộp: ${_daGuiDonKyNay?['chi_so_dien_moi'] ?? _dienController.text} kWh\n'
               '• Số nước nộp: ${_daGuiDonKyNay?['chi_so_nuoc_moi'] ?? _nuocController.text} m³\n\n'
-              '⚠️ Quy định: Mỗi tháng hệ thống mở cổng từ ngày 28 và chỉ nhận 01 đơn chốt chỉ số duy nhất để Ban Quản Lý đối soát và lập hóa đơn.\n\n'
-              '📅 Đợt chốt chỉ số tiếp theo sẽ mở vào ngày 28/$nextThang/$nextNam.',
+              '⚠️ Quy định: Mỗi tháng hệ thống chỉ nhận 01 đơn chốt chỉ số duy nhất để Ban Quản Lý đối soát và lập hóa đơn.\n\n'
+              '📅 Đợt chốt chỉ số tiếp theo sẽ mở vào Tháng $nextThang/$nextNam.',
               style: const TextStyle(
                 fontSize: 12.5,
                 color: Color(0xFF334155),
@@ -631,99 +631,7 @@ class _MeterReadingScreenState extends State<MeterReadingScreen>
       return;
     }
 
-    final now = DateTime.now();
-    // 1. RÀNG BUỘC: Qua ngày 28 mỗi tháng mới được mở cổng gửi chỉ số
-    if (now.day < 28) {
-      final daysLeft = 28 - now.day;
-      showDialog(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(20),
-          ),
-          title: Row(
-            children: const [
-              Icon(
-                Icons.calendar_month_rounded,
-                color: Color(0xFFD97706),
-                size: 24,
-              ),
-              SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  'Chốt Chỉ Số Ngày 28 Hàng Tháng',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                ),
-              ),
-            ],
-          ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFF8FAFC),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: const Color(0xFFE2E8F0)),
-                ),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: const [
-                    Icon(
-                      Icons.info_outline_rounded,
-                      color: Color(0xFF09638E),
-                      size: 20,
-                    ),
-                    SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        'Hệ thống chốt chỉ số vào ngày 28 hàng tháng!',
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.bold,
-                          color: Color(0xFF0F172A),
-                          height: 1.3,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 12),
-              Text(
-                'Hôm nay là ngày ${now.day}/${now.month}/${now.year} (còn $daysLeft ngày nữa mới đến ngày 28).\n\nTheo quy định của Ban Quản Lý Kiêu Giang, chỉ số điện nước chốt số vào ngày 28 hàng tháng để đối soát lập hóa đơn. Vui lòng quay lại gửi chỉ số từ ngày 28 bạn nhé!',
-                style: const TextStyle(
-                  fontSize: 12.5,
-                  color: Color(0xFF334155),
-                  height: 1.45,
-                ),
-              ),
-            ],
-          ),
-          actions: [
-            ElevatedButton(
-              onPressed: () => Navigator.pop(ctx),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF09638E),
-                foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(10),
-                ),
-              ),
-              child: const Text(
-                'Đã hiểu',
-                style: TextStyle(fontWeight: FontWeight.bold),
-              ),
-            ),
-          ],
-        ),
-      );
-      return;
-    }
-
-    // 2. Khi đã đến ngày 28: Kiểm tra đầy đủ ảnh minh chứng và chỉ số
+    // Kiểm tra đầy đủ ảnh minh chứng và chỉ số
     if (!_canProceed) {
       _showError();
       return;
@@ -1367,28 +1275,20 @@ class _MeterReadingScreenState extends State<MeterReadingScreen>
                 Builder(
                   builder: (context) {
                     final isSent = _daGuiDonKyNay != null;
-                    final isAfter28 = DateTime.now().day >= 28;
                     final nextMonth = DateTime.now().month == 12
                         ? 1
                         : DateTime.now().month + 1;
-                    final daysLeft = 28 - DateTime.now().day;
 
                     return _buildPrimaryButton(
                       label: isSent
-                          ? 'Đã gửi chỉ số Tháng ${DateTime.now().month} (Mở lại 28/$nextMonth)'
-                          : (isAfter28
-                                ? 'Xác nhận & Gửi chỉ số cho Quản lý'
-                                : 'Chốt số ngày 28 hàng tháng (còn $daysLeft ngày)'),
+                          ? 'Đã gửi chỉ số Tháng ${DateTime.now().month} (Mở lại Tháng $nextMonth)'
+                          : 'Xác nhận & Gửi chỉ số cho Quản lý',
                       icon: isSent
                           ? Icons.check_circle_rounded
-                          : (isAfter28
-                                ? Icons.send_rounded
-                                : Icons.lock_clock_rounded),
+                          : Icons.send_rounded,
                       gradientColors: isSent
                           ? const [Color(0xFF64748B), Color(0xFF475569)]
-                          : (!isAfter28
-                                ? const [Color(0xFF64748B), Color(0xFF475569)]
-                                : null),
+                          : null,
                       onTap: _goToConfirm,
                     );
                   },
@@ -1405,31 +1305,28 @@ class _MeterReadingScreenState extends State<MeterReadingScreen>
   Widget _buildKyBanner() {
     final now = DateTime.now();
     final isSent = _daGuiDonKyNay != null;
-    final isOpen = now.day >= 28;
     final int thang = now.month;
     final int nam = now.year;
     final int nextThang = thang == 12 ? 1 : thang + 1;
-    final daysLeft = 28 - now.day;
 
     // Màu theo trạng thái (chuyển sang tone Slate nhã nhặn, bỏ màu vàng chói)
     final Color accentColor = isSent
         ? const Color(0xFF09638E)
-        : (isOpen ? const Color(0xFF16A34A) : const Color(0xFF475569));
+        : const Color(0xFF16A34A);
     final Color bgColor = isSent
         ? const Color(0xFFF0F9FF)
-        : (isOpen ? const Color(0xFFF0FDF4) : const Color(0xFFF8FAFC));
+        : const Color(0xFFF0FDF4);
     final Color borderColor = isSent
         ? const Color(0xFFBAE6FD)
-        : (isOpen ? const Color(0xFFBBF7D0) : const Color(0xFFE2E8F0));
+        : const Color(0xFFBBF7D0);
     final IconData statusIcon = isSent
         ? Icons.task_alt_rounded
-        : (isOpen ? Icons.bolt_rounded : Icons.calendar_today_rounded);
+        : Icons.bolt_rounded;
 
     final String kyLabel = 'Tháng $thang/$nam';
     final String subLabel = isSent
-        ? 'Mở đợt kế tiếp ngày 28/$nextThang'
-        : (isOpen ? 'Đang trong đợt chốt số' : 'Còn $daysLeft ngày nữa mở đợt');
-
+        ? 'Mở đợt kế tiếp vào Tháng $nextThang'
+        : 'Đang mở tiếp nhận chỉ số';
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       decoration: BoxDecoration(
@@ -1445,7 +1342,7 @@ class _MeterReadingScreenState extends State<MeterReadingScreen>
             decoration: BoxDecoration(
               color: isSent
                   ? const Color(0xFFE0F2FE)
-                  : (isOpen ? const Color(0xFFDCFCE7) : const Color(0xFFF1F5F9)),
+                  : const Color(0xFFDCFCE7),
               shape: BoxShape.circle,
             ),
             child: Icon(statusIcon, size: 18, color: accentColor),
@@ -1930,7 +1827,7 @@ class _MeterReadingScreenState extends State<MeterReadingScreen>
             const SizedBox(width: 5),
             const Expanded(
               child: Text(
-                'Đã nộp chỉ số kỳ này • Mở đợt chốt tiếp theo vào ngày 28 hàng tháng',
+                'Đã nộp chỉ số kỳ này • Mỗi kỳ nộp 01 lần',
                 style: TextStyle(fontSize: 11, color: Color(0xFF64748B)),
               ),
             ),
@@ -2253,7 +2150,7 @@ class _MeterReadingScreenState extends State<MeterReadingScreen>
                       SizedBox(width: 6),
                       Expanded(
                         child: Text(
-                          'Đã nộp chỉ số kỳ này (Đã khóa, mở đợt mới ngày 28 tháng sau)',
+                          'Đã nộp chỉ số kỳ này (Đã khóa, mở đợt mới vào tháng sau)',
                           style: TextStyle(
                             fontSize: 11,
                             color: Color(0xFF15803D),

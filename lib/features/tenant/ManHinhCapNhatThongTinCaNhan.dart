@@ -37,7 +37,7 @@ class _ThongTinXe {
   final TextEditingController ghiChuController;
 
   _ThongTinXe({
-    this.loaiXe = 'Xe tay ga',
+    this.loaiXe = 'Xe máy',
     String bienSo = '',
     String ghiChu = '',
   }) : bienSoController = TextEditingController(text: bienSo),
@@ -989,13 +989,11 @@ class _ManHinhCapNhatThongTinCaNhanState
   Widget _buildCarCard(int index) {
     final xe = _danhSachXe[index];
     final loaiXeOptions = [
-      'Xe tay ga',
-      'Xe máy số',
-      'Xe máy điện',
-      'Xe đạp điện',
-      'Ô tô',
-      'Khác',
+      'Xe máy',
     ];
+    if (!loaiXeOptions.contains(xe.loaiXe)) {
+      xe.loaiXe = 'Xe máy';
+    }
 
     return Container(
       padding: const EdgeInsets.all(12),

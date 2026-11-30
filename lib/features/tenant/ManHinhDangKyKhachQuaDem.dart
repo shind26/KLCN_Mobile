@@ -504,9 +504,6 @@ class _ManHinhDangKyKhachQuaDemState extends State<ManHinhDangKyKhachQuaDem>
     // ─── 4. LƯU DỮ LIỆU VÀO SUPABASE BẢNG dang_ky_khach_qua_dem ───
     final String thoiGianStr =
         '${_formatDate(_ngayDen)} - ${_formatDate(_ngayDi)}';
-    final int phi = _soDemLuuTru * 50000;
-    final phiFormat =
-        '${phi.toString().replaceAllMapped(RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'), (m) => '${m[1]}.')} đ';
 
     final maDangKy = await _taoMaDangKyMoi();
 
@@ -574,7 +571,6 @@ class _ManHinhDangKyKhachQuaDemState extends State<ManHinhDangKyKhachQuaDem>
       sdt: _sdtController.text.trim(),
       thoiGian: thoiGianStr,
       soDem: _soDemLuuTru,
-      phiLuuTru: phiFormat,
       moiQuanHe: _moiQuanHe,
       trangThai: 'Chờ duyệt',
       anhMatTruoc: _anhCccdMatTruoc?.path,

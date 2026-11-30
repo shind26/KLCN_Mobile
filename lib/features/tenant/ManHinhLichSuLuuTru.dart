@@ -358,11 +358,6 @@ class _ManHinhLichSuLuuTruState extends State<ManHinhLichSuLuuTru> {
                 '${item.thoiGian} (${item.soDem} đêm)',
               ),
               _buildModalRow(
-                'Phí dịch vụ lưu trú:',
-                item.phiLuuTru,
-                valueColor: _primary,
-              ),
-              _buildModalRow(
                 'Trạng thái phê duyệt:',
                 item.trangThai,
                 valueColor: isChoDuyet

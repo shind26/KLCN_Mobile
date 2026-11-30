@@ -5,7 +5,6 @@ class KhachLuuTruModel {
   final String sdt;
   final String thoiGian;
   final int soDem;
-  final String phiLuuTru;
   final String moiQuanHe;
   final String trangThai; // 'Chờ duyệt', 'Đã duyệt', 'Hoàn tất', 'Từ chối'
   final String? maPhong;
@@ -20,7 +19,6 @@ class KhachLuuTruModel {
     required this.sdt,
     required this.thoiGian,
     required this.soDem,
-    required this.phiLuuTru,
     required this.moiQuanHe,
     required this.trangThai,
     this.maPhong,
@@ -44,10 +42,6 @@ class KhachLuuTruModel {
       }
     } catch (_) {}
 
-    final phi = dem * 50000;
-    final phiFormat =
-        '${phi.toString().replaceAllMapped(RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'), (m) => '${m[1]}.')} đ';
-
     return KhachLuuTruModel(
       id: map['ma_dang_ky']?.toString() ?? '',
       hoTen: map['ho_ten_khach_ngoai']?.toString() ?? '',
@@ -55,7 +49,6 @@ class KhachLuuTruModel {
       sdt: map['sdt_khach_ngoai']?.toString() ?? 'Chưa cập nhật',
       thoiGian: '$tuNgay - $denNgay',
       soDem: dem,
-      phiLuuTru: phiFormat,
       moiQuanHe: 'Khách lưu trú',
       trangThai: map['trang_thai']?.toString() ?? 'Chờ duyệt',
       maPhong: map['ma_phong']?.toString() ?? 'P302',

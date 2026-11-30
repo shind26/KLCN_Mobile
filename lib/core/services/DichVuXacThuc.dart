@@ -206,6 +206,18 @@ class AuthService {
         );
       }
 
+      // Tự động kiểm tra trễ hạn hóa đơn quá 15 ngày đối với cư dân
+      if (user.vaiTro == 'CuDan') {
+        final lockReason = await kiemTraVaTamKhoaNeuTreHan15Ngay(user.maTaiKhoan);
+        if (lockReason != null) {
+          return (
+            success: false,
+            error: lockReason,
+            user: null,
+          );
+        }
+      }
+
       // BẢO MẬT: Xóa bỏ mật khẩu/hash khỏi UserModel trước khi đưa vào State RAM và lưu phiên
       final safeUser = user.copyWith(matKhau: '');
 
@@ -278,6 +290,18 @@ class AuthService {
             error: 'Tài khoản hiện không hoạt động. Vui lòng liên hệ Ban Quản Lý!',
             user: null,
           );
+        }
+
+        // Tự động kiểm tra trễ hạn hóa đơn quá 15 ngày đối với cư dân
+        if (user.vaiTro == 'CuDan') {
+          final lockReason = await kiemTraVaTamKhoaNeuTreHan15Ngay(user.maTaiKhoan);
+          if (lockReason != null) {
+            return (
+              success: false,
+              error: lockReason,
+              user: null,
+            );
+          }
         }
       } else {
         // Tạo tài khoản mới cho số điện thoại nếu chưa có
@@ -372,5 +396,118 @@ class AuthService {
     } catch (e) {
       debugPrint('Lỗi updateCurrentUser: $e');
     }
+  }
+
+  /// Tự động quét kiểm tra nếu tài khoản cư dân có hóa đơn trễ hạn quá 15 ngày thì chuyển sang 'TamKhoa'
+  static Future<String?> kiemTraVaTamKhoaNeuTreHan15Ngay(
+    String maTaiKhoan,
+  ) async {
+    if (maTaiKhoan.isEmpty) return null;
+    try {
+      final db = Supabase.instance.client;
+
+      // 1. Tìm thông tin khách thuê
+      final ktRow = await db
+          .from('khach_thue')
+          .select('ma_khach')
+          .eq('ma_tai_khoan', maTaiKhoan)
+          .maybeSingle();
+      if (ktRow == null) return null;
+      final maKhach = ktRow['ma_khach']?.toString() ?? '';
+      if (maKhach.isEmpty) return null;
+
+      // 2. Tìm danh sách hợp đồng liên quan
+      final chiTietList = await db
+          .from('chi_tiet_hop_dong_khach_thue')
+          .select('ma_hop_dong')
+          .eq('ma_khach', maKhach);
+      final List<String> maHopDongs = (chiTietList as List)
+          .map((e) => e['ma_hop_dong']?.toString() ?? '')
+          .where((s) => s.isNotEmpty)
+          .toList();
+
+      final hdDaiDien = await db
+          .from('hop_dong')
+          .select('ma_hop_dong')
+          .eq('ma_khach_dai_dien', maKhach);
+      for (final r in (hdDaiDien as List)) {
+        final id = r['ma_hop_dong']?.toString() ?? '';
+        if (id.isNotEmpty && !maHopDongs.contains(id)) {
+          maHopDongs.add(id);
+        }
+      }
+      if (maHopDongs.isEmpty) return null;
+
+      // 3. Quét các hóa đơn chưa thanh toán
+      final hoaDonRows = await db
+          .from('hoa_don')
+          .select()
+          .inFilter('ma_hop_dong', maHopDongs)
+          .neq('trang_thai', 'Đã thanh toán')
+          .neq('trang_thai', 'Chờ gửi');
+
+      final now = DateTime.now();
+      for (final row in (hoaDonRows as List)) {
+        final tongTien = (row['tong_tien'] as num?)?.toDouble() ?? 0.0;
+        final hanDongTienStr = row['han_dong_tien']?.toString() ?? '';
+        final maHoaDon = row['ma_hoa_don']?.toString() ?? '';
+        if (tongTien > 0 && hanDongTienStr.isNotEmpty) {
+          try {
+            final hanDong = DateTime.parse(hanDongTienStr);
+            final diffDays = DateTime(now.year, now.month, now.day)
+                .difference(DateTime(hanDong.year, hanDong.month, hanDong.day))
+                .inDays;
+            if (diffDays >= 15) {
+              // 4. Thu thập toàn bộ tài khoản trong phòng (Thành viên đại diện + Thành viên ở cùng)
+              final allKhachIds = <String>{};
+              final hdRows = await db
+                  .from('hop_dong')
+                  .select('ma_khach_dai_dien')
+                  .inFilter('ma_hop_dong', maHopDongs);
+              for (final h in (hdRows as List)) {
+                final k = h['ma_khach_dai_dien']?.toString();
+                if (k != null && k.isNotEmpty) allKhachIds.add(k);
+              }
+
+              final ctRows = await db
+                  .from('chi_tiet_hop_dong_khach_thue')
+                  .select('ma_khach')
+                  .inFilter('ma_hop_dong', maHopDongs);
+              for (final c in (ctRows as List)) {
+                final k = c['ma_khach']?.toString();
+                if (k != null && k.isNotEmpty) allKhachIds.add(k);
+              }
+
+              final allAccountIds = <String>{maTaiKhoan};
+              if (allKhachIds.isNotEmpty) {
+                final ktAccounts = await db
+                    .from('khach_thue')
+                    .select('ma_tai_khoan')
+                    .inFilter('ma_khach', allKhachIds.toList());
+                for (final a in (ktAccounts as List)) {
+                  final tk = a['ma_tai_khoan']?.toString();
+                  if (tk != null && tk.isNotEmpty) allAccountIds.add(tk);
+                }
+              }
+
+              // Tự động chuyển TẤT CẢ tài khoản phòng (đại diện & ở cùng) sang TamKhoa trên Supabase
+              await db
+                  .from('tai_khoan')
+                  .update({'trang_thai': 'TamKhoa'})
+                  .inFilter('ma_tai_khoan', allAccountIds.toList());
+
+              debugPrint(
+                '[AUTO_LOCK] Đã tự động TẠM KHÓA ${allAccountIds.length} tài khoản phòng (đại diện & ở cùng) $allAccountIds do hóa đơn $maHoaDon trễ hạn $diffDays ngày',
+              );
+
+              return 'Tài khoản đã bị TẠM KHÓA do hóa đơn phòng $maHoaDon đã quá hạn $diffDays ngày (quá 15 ngày theo quy định hợp đồng). Toàn bộ thành viên phòng tạm thời bị ngắt quyền truy cập. Vui lòng liên hệ BQL (0328.004.663) để được hỗ trợ!';
+            }
+          } catch (_) {}
+        }
+      }
+    } catch (e) {
+      debugPrint('[AUTO_LOCK] Lỗi kiểm tra trễ hạn 15 ngày: $e');
+    }
+    return null;
   }
 }

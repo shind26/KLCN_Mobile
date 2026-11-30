@@ -41,6 +41,8 @@ class TenantHomeScreen extends StatefulWidget {
   final String? tenantName;
   final String? roomNumber;
   final int initialTabIndex;
+  final HopDongModel? initialContract;
+  final Map<String, dynamic>? initialTenantData;
 
   static int? pendingTabIndex;
 
@@ -49,6 +51,8 @@ class TenantHomeScreen extends StatefulWidget {
     this.tenantName,
     this.roomNumber,
     this.initialTabIndex = 0,
+    this.initialContract,
+    this.initialTenantData,
   });
 
   @override
@@ -122,6 +126,7 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
   // ─── Realtime & Đồng Bộ Phê Duyệt Tự Động ──────────────────
   RealtimeChannel? _tenantRealtimeChannel;
   Timer? _realtimePollTimer;
+  bool _isPollingApprovals = false;
   final Set<String> _notifiedApprovalKeys = {};
   String? _lastPhuLucStatus;
   String? _lastYccpStatus;
@@ -379,6 +384,8 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
   void initState() {
     super.initState();
     _selectedTabIndex = widget.initialTabIndex;
+    _hopDong = widget.initialContract;
+    _khachThueData = widget.initialTenantData;
 
     // 1. Animation vẫy tay 👋 mượt mà, tự nhiên
     _waveController = AnimationController(
@@ -712,15 +719,42 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
 
       final List<Map<String, dynamic>> danhSachMoi = [];
 
-      // 0. Lấy thông báo từ bảng `thong_bao` (Supabase)
-      try {
-        final thongBaoRows = await db
-            .from('thong_bao')
-            .select()
-            .order('ngay_tao', ascending: false)
-            .limit(30);
+      // ── Tải song song thông báo, yêu cầu chuyển phòng và phụ lục hợp đồng ──
+      List<dynamic> thongBaoRows = [];
+      List<dynamic> yccpRows = [];
+      List<dynamic> plghRows = [];
 
-        for (final row in (thongBaoRows as List)) {
+      try {
+        final notifResults = await Future.wait([
+          db
+              .from('thong_bao')
+              .select()
+              .order('ngay_tao', ascending: false)
+              .limit(30)
+              .catchError((_) => []),
+          db
+              .from('yeu_cau_chuyen_phong')
+              .select()
+              .or('ma_hop_dong_ht.eq.$activeHd,ma_phong_cu.eq.$activeRoom')
+              .order('ngay_tao', ascending: false)
+              .catchError((_) => []),
+          db
+              .from('phu_luc_hop_dong')
+              .select()
+              .eq('ma_hop_dong', activeHd)
+              .order('ngay_lap', ascending: false)
+              .catchError((_) => []),
+        ]);
+        thongBaoRows = notifResults[0] as List;
+        yccpRows = notifResults[1] as List;
+        plghRows = notifResults[2] as List;
+      } catch (e) {
+        debugPrint('[NOTIF] Lỗi tải dữ liệu thông báo song song: $e');
+      }
+
+      // 0. Xử lý thông báo từ bảng `thong_bao` (Supabase)
+      try {
+        for (final row in thongBaoRows) {
           if (!_isThongBaoDanhChoToi(row)) continue;
 
           final maTb = row['ma_thong_bao']?.toString() ?? '';
@@ -750,18 +784,12 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
           });
         }
       } catch (e) {
-        debugPrint('[NOTIF] Lỗi tải dữ liệu bảng thong_bao: $e');
+        debugPrint('[NOTIF] Lỗi duyệt dữ liệu bảng thong_bao: $e');
       }
 
-      // 1. Lấy thông tin chuyển phòng từ yeu_cau_chuyen_phong
+      // 1. Xử lý thông tin chuyển phòng từ yeu_cau_chuyen_phong
       try {
-        final yccpRows = await db
-            .from('yeu_cau_chuyen_phong')
-            .select()
-            .or('ma_hop_dong_ht.eq.$activeHd,ma_phong_cu.eq.$activeRoom')
-            .order('ngay_tao', ascending: false);
-
-        for (final row in (yccpRows as List)) {
+        for (final row in yccpRows) {
           final maYeuCau = row['ma_yeu_cau']?.toString() ?? '';
           final status = row['trang_thai_tien_do']?.toString() ?? '';
           final maPhongCu = row['ma_phong_cu']?.toString() ?? activeRoom;
@@ -885,15 +913,9 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
         debugPrint('[NOTIF] Lỗi tải yccp: ');
       }
 
-      // 1.5. Lấy thông báo gia hạn hợp đồng từ phu_luc_hop_dong
+      // 1.5. Xử lý thông báo gia hạn hợp đồng từ phu_luc_hop_dong
       try {
-        final plghRows = await db
-            .from('phu_luc_hop_dong')
-            .select()
-            .eq('ma_hop_dong', activeHd)
-            .order('ngay_lap', ascending: false);
-
-        for (final row in (plghRows as List)) {
+        for (final row in plghRows) {
           final maPhuLuc = row['ma_phu_luc']?.toString() ?? '';
           final status = row['trang_thai']?.toString() ?? '';
           final maPhongMoi = row['ma_phong_moi']?.toString() ?? '';
@@ -1364,129 +1386,115 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
       final db = Supabase.instance.client;
       final user = AuthService.currentUser;
 
-      // ── 0. Kiểm tra trực tiếp trạng thái tài khoản trên Supabase ─────────
+      // ── 0. Kiểm tra tài khoản bị khóa trong nền (chạy ngầm, không nghẽn luồng tải chính) ─────────
       if (user != null && user.maTaiKhoan.isNotEmpty) {
-        try {
-          final accRow = await db
-              .from('tai_khoan')
-              .select('trang_thai')
-              .eq('ma_tai_khoan', user.maTaiKhoan)
-              .maybeSingle();
+        db
+            .from('tai_khoan')
+            .select('trang_thai')
+            .eq('ma_tai_khoan', user.maTaiKhoan)
+            .maybeSingle()
+            .then((accRow) {
+          if (!mounted) return;
           final status = (accRow?['trang_thai']?.toString() ?? '').trim();
           final stLower = status.toLowerCase();
           final isLocked = stLower == 'khoa' ||
               stLower.contains('khoa') ||
               stLower.contains('khoá') ||
               stLower == 'inactive' ||
-              stLower == 'vohieuhoa';
+              stLower == 'vohieuhoa' ||
+              stLower == 'tamkhoa';
           if (isLocked) {
-            debugPrint(
-              '[AUTO_LOCK_KICK] Tài khoản ${user.maTaiKhoan} có trạng thái $status do Web Admin thiết lập -> Điều hướng ra đăng nhập',
-            );
-            await _daVangRaDangNhapDoKhoaTaiKhoan(
+            _daVangRaDangNhapDoKhoaTaiKhoan(
               'Tài khoản đã bị khóa bởi Ban Quản Lý. Vui lòng liên hệ BQL (0328.004.663) để được hỗ trợ!',
             );
-            return;
           }
-          if (stLower == 'tamkhoa') {
-            debugPrint(
-              '[AUTO_LOCK_KICK] Tài khoản ${user.maTaiKhoan} có trạng thái TamKhoa trên Supabase -> Điều hướng ra đăng nhập',
-            );
-            await _daVangRaDangNhapDoKhoaTaiKhoan(
-              'Tài khoản đang bị tạm khóa. Vui lòng liên hệ BQL (0328.004.663) để được hỗ trợ!',
-            );
-            return;
-          }
-        } catch (eAcc) {
-          debugPrint('[AUTO_LOCK_KICK] Lỗi kiểm tra tai_khoan: $eAcc');
+        }).catchError((_) {});
+      }
+
+      // ── 1 & 2. Tái sử dụng hợp đồng & khách thuê nếu đã có sẵn trong State ──
+      Map<String, dynamic>? khachThueRow = _khachThueData;
+      Map<String, dynamic>? hopDongRow =
+          _hopDong != null ? _hopDong!.toJson() : null;
+
+      if (hopDongRow == null) {
+        if (user != null && user.maTaiKhoan.isNotEmpty) {
+          khachThueRow = await db
+              .from('khach_thue')
+              .select()
+              .eq('ma_tai_khoan', user.maTaiKhoan)
+              .maybeSingle();
         }
-      }
 
-      // ── 1. Tìm khách thuê theo ma_tai_khoan ─────────────────
-      Map<String, dynamic>? khachThueRow;
-      if (user != null && user.maTaiKhoan.isNotEmpty) {
-        khachThueRow = await db
-            .from('khach_thue')
-            .select()
-            .eq('ma_tai_khoan', user.maTaiKhoan)
-            .maybeSingle();
-      }
+        if (khachThueRow != null) {
+          final maKhach = khachThueRow['ma_khach']?.toString() ?? '';
+          final chiTietList = await db
+              .from('chi_tiet_hop_dong_khach_thue')
+              .select('ma_hop_dong')
+              .eq('ma_khach', maKhach);
 
-      // ── 2. Tìm hợp đồng đang hiệu lực ──────────────────────
-      Map<String, dynamic>? hopDongRow;
-      if (khachThueRow != null) {
-        final maKhach = khachThueRow['ma_khach']?.toString() ?? '';
-        // Tìm qua bảng chi_tiet_hop_dong_khach_thue
-        final chiTietList = await db
-            .from('chi_tiet_hop_dong_khach_thue')
-            .select('ma_hop_dong')
-            .eq('ma_khach', maKhach);
+          if (chiTietList.isNotEmpty) {
+            final maHopDongs = (chiTietList as List)
+                .map((e) => e['ma_hop_dong']?.toString() ?? '')
+                .where((s) => s.isNotEmpty)
+                .toList();
 
-        if (chiTietList.isNotEmpty) {
-          final maHopDongs = (chiTietList as List)
-              .map((e) => e['ma_hop_dong']?.toString() ?? '')
-              .where((s) => s.isNotEmpty)
-              .toList();
+            if (maHopDongs.isNotEmpty) {
+              final rows = await db
+                  .from('hop_dong')
+                  .select()
+                  .inFilter('ma_hop_dong', maHopDongs)
+                  .neq('trang_thai', 'Đã hủy')
+                  .order('ngay_bd', ascending: false);
 
-          if (maHopDongs.isNotEmpty) {
-            final rows = await db
-                .from('hop_dong')
-                .select()
-                .inFilter('ma_hop_dong', maHopDongs)
-                .neq('trang_thai', 'Đã hủy')
-                .order('ngay_bd', ascending: false);
-
-            if (rows.isNotEmpty) {
-              // Ưu tiên hợp đồng đang hiệu lực hoặc đang chờ thanh lý
-              hopDongRow = rows.firstWhere((r) {
-                final st =
-                    r['trang_thai']?.toString().toLowerCase().trim() ?? '';
-                return [
-                  'còn hạn',
-                  'đang thuê',
-                  'hieuluc',
-                  'chờ tl',
-                  'chờ thanh lý',
-                ].contains(st);
-              }, orElse: () => rows.first);
+              if (rows.isNotEmpty) {
+                hopDongRow = rows.firstWhere((r) {
+                  final st =
+                      r['trang_thai']?.toString().toLowerCase().trim() ?? '';
+                  return [
+                    'còn hạn',
+                    'đang thuê',
+                    'hieuluc',
+                    'chờ tl',
+                    'chờ thanh lý',
+                  ].contains(st);
+                }, orElse: () => rows.first);
+              }
             }
           }
+
+          if (hopDongRow == null && maKhach.isNotEmpty) {
+            try {
+              final hdDaiDienList = await db
+                  .from('hop_dong')
+                  .select()
+                  .eq('ma_khach_dai_dien', maKhach)
+                  .neq('trang_thai', 'Đã hủy')
+                  .order('ngay_bd', ascending: false);
+              if (hdDaiDienList.isNotEmpty) {
+                hopDongRow = hdDaiDienList.firstWhere((r) {
+                  final st =
+                      r['trang_thai']?.toString().toLowerCase().trim() ?? '';
+                  return [
+                    'còn hạn',
+                    'đang thuê',
+                    'hieuluc',
+                    'chờ tl',
+                    'chờ thanh lý',
+                  ].contains(st);
+                }, orElse: () => hdDaiDienList.first);
+              }
+            } catch (_) {}
+          }
         }
 
-        // Fallback: Tìm qua ma_khach_dai_dien trong hop_dong
-        if (hopDongRow == null && maKhach.isNotEmpty) {
-          try {
-            final hdDaiDienList = await db
-                .from('hop_dong')
-                .select()
-                .eq('ma_khach_dai_dien', maKhach)
-                .neq('trang_thai', 'Đã hủy')
-                .order('ngay_bd', ascending: false);
-            if (hdDaiDienList.isNotEmpty) {
-              hopDongRow = hdDaiDienList.firstWhere((r) {
-                final st =
-                    r['trang_thai']?.toString().toLowerCase().trim() ?? '';
-                return [
-                  'còn hạn',
-                  'đang thuê',
-                  'hieuluc',
-                  'chờ tl',
-                  'chờ thanh lý',
-                ].contains(st);
-              }, orElse: () => hdDaiDienList.first);
-            }
-          } catch (_) {}
-        }
+        hopDongRow ??= maHopDong.isNotEmpty
+            ? await db
+                  .from('hop_dong')
+                  .select()
+                  .eq('ma_hop_dong', maHopDong)
+                  .maybeSingle()
+            : null;
       }
-
-      // fallback: lấy hợp đồng theo ma_hop_dong truyền vào widget
-      hopDongRow ??= maHopDong.isNotEmpty
-          ? await db
-                .from('hop_dong')
-                .select()
-                .eq('ma_hop_dong', maHopDong)
-                .maybeSingle()
-          : null;
 
       if (hopDongRow == null && mounted) {
         setState(() {
@@ -1675,13 +1683,33 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
         } catch (_) {}
       }
 
-      // ── 3. Tải thông tin phòng ───────────────────────────────
-      var phongRow = await db
-          .from('phong')
-          .select()
-          .eq('ma_phong', hd.maPhong)
-          .maybeSingle();
+      // ── 3 -> 9. Tải song song toàn bộ dữ liệu phòng, hóa đơn, thành viên, sự cố, tài sản, xe ──
+      final curRoom = hd.maPhong;
+      final cleanRoom = curRoom.replaceAll(RegExp(r'[^0-9]'), '');
+      final pVariants = {curRoom, 'P$cleanRoom', cleanRoom, 'P.$cleanRoom'}
+          .where((s) => s.isNotEmpty)
+          .toList();
+      final maKhachThue = khachThueRow?['ma_khach']?.toString() ?? '';
 
+      final results = await Future.wait([
+        // 0: phong
+        db.from('phong').select().eq('ma_phong', hd.maPhong).maybeSingle().catchError((_) => null),
+        // 1: hoa_don
+        db.from('hoa_don').select().eq('ma_hop_dong', hd.maHopDong).order('ngay_lap', ascending: false).catchError((_) => []),
+        // 2: chi_tiet_hop_dong_khach_thue (thành viên)
+        db.from('chi_tiet_hop_dong_khach_thue').select('ma_khach, vai_tro, trang_thai_luu_tru, khach_thue(ho_ten_khach, so_dt, ma_tai_khoan)').eq('ma_hop_dong', hd.maHopDong).catchError((_) => []),
+        // 3: su_co_bao_tri
+        db.from('su_co_bao_tri').select().inFilter('ma_phong', pVariants).order('ngay_bao_cao', ascending: false).catchError((_) => []),
+        // 4: tai_san
+        db.from('tai_san').select().eq('ma_phong', hd.maPhong).catchError((_) => []),
+        // 5: phuong_tien
+        maKhachThue.isNotEmpty
+            ? db.from('phuong_tien').select().eq('ma_khach', maKhachThue).catchError((_) => [])
+            : Future.value([]),
+      ]);
+
+      // ── Xử lý thông tin phòng ──
+      var phongRow = results[0] as Map<String, dynamic>?;
       if (phongRow == null && hd.maPhong.isNotEmpty) {
         final pNum = hd.maPhong.replaceAll(RegExp(r'[^0-9]'), '');
         if (pNum.isNotEmpty) {
@@ -1713,42 +1741,15 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
         });
       }
 
-      // ── 4. Tải danh sách hóa đơn từ Supabase ─────────────────
-      final hoaDonRows = await db
-          .from('hoa_don')
-          .select()
-          .eq('ma_hop_dong', hd.maHopDong)
-          .order('ngay_lap', ascending: false);
-
-      final List<HoaDonModel> allBills = (hoaDonRows as List)
+      // ── Xử lý danh sách hóa đơn & tải tiếp phiếu thu + chi tiết hóa đơn song song ──
+      final hoaDonRows = results[1] as List;
+      final List<HoaDonModel> allBills = hoaDonRows
           .map((r) => HoaDonModel.fromJson(Map<String, dynamic>.from(r)))
           .toList();
 
-      // Tải số tiền thực tế đã thu từ bảng phieu_thu theo từng hóa đơn
       final List<String> maHds =
           allBills.map((e) => e.maHoaDon).where((s) => s.isNotEmpty).toList();
-      final Map<String, num> daThuMap = {};
-      if (maHds.isNotEmpty) {
-        try {
-          final ptRows = await db
-              .from('phieu_thu')
-              .select('ma_hoa_don, so_tien_thu')
-              .inFilter('ma_hoa_don', maHds);
-          for (final pt in (ptRows as List)) {
-            final ma = pt['ma_hoa_don']?.toString() ?? '';
-            final amt =
-                num.tryParse(pt['so_tien_thu']?.toString() ?? '0') ?? 0;
-            if (ma.isNotEmpty && amt > 0) {
-              daThuMap[ma] = (daThuMap[ma] ?? 0) + amt;
-            }
-          }
-        } catch (ePt) {
-          debugPrint('Lỗi tải phieu_thu trang chu: $ePt');
-        }
-      }
 
-      // Ưu tiên hóa đơn BQL đã gửi mà chưa thanh toán
-      // 'Chờ gửi' = BQL vừa tạo chưa xác nhận gửi → KHÔNG hiện cho khách
       final unpaidBill = allBills
           .where(
             (h) =>
@@ -1757,56 +1758,60 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
                 h.tongTien > 0,
           )
           .firstOrNull;
-      // latestBill: lấy hóa đơn mới nhất đã được gửi (bỏ qua 'Chờ gửi')
       final latestBill = allBills
           .where((h) => h.trangThai != 'Chờ gửi')
           .firstOrNull;
       var selectedBill = unpaidBill ?? latestBill;
 
-      // ── 5. Tải chi tiết hóa đơn ──
+      final Map<String, num> daThuMap = {};
       List<Map<String, dynamic>> chiTietHD = [];
-      if (selectedBill != null && selectedBill.maHoaDon.isNotEmpty) {
-        final rows = await db
-            .from('chi_tiet_hoa_don')
-            .select()
-            .eq('ma_hoa_don', selectedBill.maHoaDon);
-        chiTietHD = List<Map<String, dynamic>>.from(rows);
+
+      final billSubResults = await Future.wait([
+        if (maHds.isNotEmpty)
+          db
+              .from('phieu_thu')
+              .select('ma_hoa_don, so_tien_thu')
+              .inFilter('ma_hoa_don', maHds)
+              .catchError((_) => [])
+        else
+          Future.value([]),
+        if (selectedBill != null && selectedBill.maHoaDon.isNotEmpty)
+          db
+              .from('chi_tiet_hoa_don')
+              .select()
+              .eq('ma_hoa_don', selectedBill.maHoaDon)
+              .catchError((_) => [])
+        else
+          Future.value([]),
+      ]);
+
+      for (final pt in billSubResults[0]) {
+        final ma = pt['ma_hoa_don']?.toString() ?? '';
+        final amt = num.tryParse(pt['so_tien_thu']?.toString() ?? '0') ?? 0;
+        if (ma.isNotEmpty && amt > 0) {
+          daThuMap[ma] = (daThuMap[ma] ?? 0) + amt;
+        }
       }
+      chiTietHD = List<Map<String, dynamic>>.from(billSubResults[1]);
 
-      // ── 6. Tải thành viên phòng ─────────────────────────────
-      final thanhVienRows = await db
-          .from('chi_tiet_hop_dong_khach_thue')
-          .select(
-            'ma_khach, vai_tro, trang_thai_luu_tru, khach_thue(ho_ten_khach, so_dt)',
-          )
-          .eq('ma_hop_dong', hd.maHopDong);
-
-      final thanhVien = (thanhVienRows as List).map((row) {
+      // ── Xử lý thành viên phòng ──
+      final thanhVienRows = results[2] as List;
+      final thanhVien = thanhVienRows.map((row) {
         final kt = row['khach_thue'];
         final m = Map<String, dynamic>.from(row);
         if (kt != null) {
           m['ho_ten_khach'] = kt['ho_ten_khach'];
           m['so_dt'] = kt['so_dt'];
+          m['ma_tai_khoan'] = kt['ma_tai_khoan'];
         }
         return KhachThueModel.fromJson(m);
       }).toList();
 
-      // ── 7. Lấy danh sách sự cố bảo trì của đúng phòng hiện tại từ Supabase ──────────
+      // ── Xử lý sự cố bảo trì ──
       List<Map<String, dynamic>> suCoList = [];
       try {
-        final curRoom = hd.maPhong;
-        final cleanRoom = curRoom.replaceAll(RegExp(r'[^0-9]'), '');
-        final pVariants = {curRoom, 'P$cleanRoom', cleanRoom, 'P.$cleanRoom'}
-            .where((s) => s.isNotEmpty)
-            .toList();
-
-        final suCoRows = await db
-            .from('su_co_bao_tri')
-            .select()
-            .inFilter('ma_phong', pVariants)
-            .order('ngay_bao_cao', ascending: false);
-
-        suCoList = (suCoRows as List)
+        final suCoRows = results[3] as List;
+        suCoList = suCoRows
             .map((e) => Map<String, dynamic>.from(e as Map))
             .where((sc) {
               final r = sc['ma_phong']
@@ -1821,22 +1826,18 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
             })
             .toList();
       } catch (err) {
-        debugPrint('Lỗi tải su_co_bao_tri: $err');
+        debugPrint('Lỗi xử lý su_co_bao_tri: $err');
       }
 
-      // ── 8. Tải danh sách tài sản phòng từ Supabase (fallback sang bảng phong) ──────────
+      // ── Xử lý tài sản phòng ──
       List<Map<String, dynamic>> taiSanList = [];
       try {
-        final tsRows = await db
-            .from('tai_san')
-            .select()
-            .eq('ma_phong', hd.maPhong);
-        taiSanList = List<Map<String, dynamic>>.from(tsRows as List);
+        final tsRows = results[4] as List;
+        taiSanList = List<Map<String, dynamic>>.from(tsRows);
       } catch (err) {
-        debugPrint('Lỗi tải tai_san: $err');
+        debugPrint('Lỗi xử lý tai_san: $err');
       }
 
-      // Tự động nạp từ bảng phong nếu bảng tai_san chưa được gán dòng nào
       if (taiSanList.isEmpty && phongRow != null) {
         final Set<String> itemNames = {};
         void parseList(dynamic val) {
@@ -1912,21 +1913,13 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
         }).toList();
       }
 
-      // ── 9. Tải danh sách phương tiện xe của cư dân từ Supabase ──
+      // ── Xử lý phương tiện xe ──
       List<Map<String, dynamic>> phuongTienList = [];
-      if (khachThueRow != null) {
-        final maKhach = khachThueRow['ma_khach']?.toString() ?? '';
-        if (maKhach.isNotEmpty) {
-          try {
-            final ptRows = await db
-                .from('phuong_tien')
-                .select()
-                .eq('ma_khach', maKhach);
-            phuongTienList = List<Map<String, dynamic>>.from(ptRows as List);
-          } catch (err) {
-            debugPrint('Lỗi tải phuong_tien: $err');
-          }
-        }
+      try {
+        final ptRows = results[5] as List;
+        phuongTienList = List<Map<String, dynamic>>.from(ptRows);
+      } catch (err) {
+        debugPrint('Lỗi xử lý phuong_tien: $err');
       }
 
       if (!mounted) return;
@@ -1952,9 +1945,37 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
         _daGuiYeuCauGiaHan = daGuiGiaHan;
         _isLoading = false;
       });
-      await _dongBoDanhSachThongBao();
+      _dongBoDanhSachThongBao();
       _kiemTraVaHienPopupNhacGiaHan();
       _initRealtimeTracking();
+
+      // Tự động quét hóa đơn trễ hạn quá 15 ngày để TẠM KHÓA tài khoản
+      HoaDonModel? billTreHan15Ngay;
+      for (final b in allBills) {
+        if (b.trangThai != 'Đã thanh toán' &&
+            b.trangThai != 'Chờ gửi' &&
+            b.tongTien > 0 &&
+            b.soNgayConLai <= -15) {
+          billTreHan15Ngay = b;
+          break;
+        }
+      }
+      if (billTreHan15Ngay == null &&
+          selectedBill != null &&
+          selectedBill.trangThai != 'Đã thanh toán' &&
+          selectedBill.trangThai != 'Chờ gửi' &&
+          selectedBill.tongTien > 0 &&
+          selectedBill.soNgayConLai <= -15) {
+        billTreHan15Ngay = selectedBill;
+      }
+
+      _kiemTraVaCapNhatTrangThaiKhoaTaiKhoan(
+        billTreHan15Ngay,
+        user,
+        khachThueRow,
+        hd,
+        thanhVien,
+      );
     } catch (e, st) {
       debugPrint('Lỗi _fetchTenantData: $e\n$st');
       if (mounted) {
@@ -1985,32 +2006,85 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
     );
   }
 
-  /// Tự động kiểm tra trễ hạn >= 10 ngày để cập nhật trang_thai = 'TamKhoa' trong bảng tai_khoan trên Supabase
+  /// Tự động kiểm tra trễ hạn >= 15 ngày để cập nhật trang_thai = 'TamKhoa' trong bảng tai_khoan trên Supabase
   Future<void> _kiemTraVaCapNhatTrangThaiKhoaTaiKhoan(
     HoaDonModel? bill,
     UserModel? user,
-    Map<String, dynamic>? khachThueData,
-  ) async {
-    final accountId = (user?.maTaiKhoan != null && user!.maTaiKhoan.isNotEmpty)
-        ? user.maTaiKhoan
-        : (khachThueData?['ma_tai_khoan']?.toString() ?? '');
-    if (accountId.isEmpty) return;
-
+    Map<String, dynamic>? khachThueData, [
+    HopDongModel? hopDong,
+    List<KhachThueModel>? thanhVienList,
+  ]) async {
     try {
       final db = Supabase.instance.client;
-      final bool isOverdue10Days =
+      final Set<String> allAccountIds = {};
+
+      if (user != null && user.maTaiKhoan.isNotEmpty) {
+        allAccountIds.add(user.maTaiKhoan);
+      }
+      final curTk = khachThueData?['ma_tai_khoan']?.toString();
+      if (curTk != null && curTk.isNotEmpty) {
+        allAccountIds.add(curTk);
+      }
+
+      // 1. Thu thập tất cả mã khách của phòng (Người đại diện + Thành viên ở cùng)
+      final Set<String> allKhachIds = {};
+      final curHd = hopDong ?? _hopDong;
+      if (curHd != null && curHd.maKhachDaiDien.isNotEmpty) {
+        allKhachIds.add(curHd.maKhachDaiDien);
+      }
+
+      final tvList = thanhVienList ?? _thanhVienPhong;
+      for (final tv in tvList) {
+        if (tv.maKhach.isNotEmpty) allKhachIds.add(tv.maKhach);
+        if (tv.maTaiKhoan != null && tv.maTaiKhoan!.isNotEmpty) {
+          allAccountIds.add(tv.maTaiKhoan!);
+        }
+      }
+
+      // 2. Tra cứu thêm từ chi_tiet_hop_dong_khach_thue để đảm bảo đầy đủ bạn ở cùng
+      if (curHd != null && curHd.maHopDong.isNotEmpty) {
+        try {
+          final ctRows = await db
+              .from('chi_tiet_hop_dong_khach_thue')
+              .select('ma_khach')
+              .eq('ma_hop_dong', curHd.maHopDong);
+          for (final c in (ctRows as List)) {
+            final k = c['ma_khach']?.toString();
+            if (k != null && k.isNotEmpty) allKhachIds.add(k);
+          }
+        } catch (_) {}
+      }
+
+      // 3. Lấy tất cả mã tài khoản của các thành viên này từ bảng khach_thue
+      if (allKhachIds.isNotEmpty) {
+        try {
+          final ktRows = await db
+              .from('khach_thue')
+              .select('ma_tai_khoan')
+              .inFilter('ma_khach', allKhachIds.toList());
+          for (final r in (ktRows as List)) {
+            final tk = r['ma_tai_khoan']?.toString();
+            if (tk != null && tk.isNotEmpty) allAccountIds.add(tk);
+          }
+        } catch (_) {}
+      }
+
+      if (allAccountIds.isEmpty) return;
+
+      final bool isOverdue15Days =
           bill != null &&
           bill.trangThai != 'Đã thanh toán' &&
           bill.trangThai != 'Chờ gửi' &&
           bill.tongTien > 0 &&
-          bill.soNgayConLai <= -10;
+          bill.soNgayConLai <= -15;
 
-      if (isOverdue10Days) {
-        // Trễ hạn >= 10 ngày -> Tự động cập nhật trang_thai = 'TamKhoa' trong bảng tai_khoan
+      if (isOverdue15Days) {
+        final soNgayTre = -bill.soNgayConLai;
+        // Trễ hạn >= 15 ngày -> TỰ ĐỘNG TẠM KHÓA TOÀN BỘ TÀI KHOẢN (ĐẠI DIỆN + Ở CÙNG)
         await db
             .from('tai_khoan')
             .update({'trang_thai': 'TamKhoa'})
-            .eq('ma_tai_khoan', accountId);
+            .inFilter('ma_tai_khoan', allAccountIds.toList());
 
         if (user != null && user.trangThai != 'TamKhoa') {
           AuthService.currentUserNotifier.value = user.copyWith(
@@ -2018,22 +2092,29 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
           );
         }
         debugPrint(
-          '[AUTO_LOCK] Đã tự động TẠM KHÓA tài khoản $accountId trên Supabase do hóa đơn trễ hạn ${-bill.soNgayConLai} ngày',
+          '[AUTO_LOCK] Đã tự động TẠM KHÓA ${allAccountIds.length} tài khoản phòng (đại diện & ở cùng) $allAccountIds do hóa đơn ${bill.maHoaDon} trễ hạn $soNgayTre ngày',
+        );
+
+        // Đăng xuất và điều hướng ngay ra màn hình đăng nhập kèm thông báo
+        await _daVangRaDangNhapDoKhoaTaiKhoan(
+          'Tài khoản đã bị TẠM KHÓA do hóa đơn phòng ${bill.maHoaDon} đã quá hạn $soNgayTre ngày (quá 15 ngày theo quy định hợp đồng). Toàn bộ thành viên phòng tạm thời bị ngắt quyền truy cập. Vui lòng liên hệ BQL (0328.004.663) để được hỗ trợ!',
         );
       } else {
-        // Hóa đơn đã thanh toán hoặc chưa đến mức 10 ngày -> Mở lại HoatDong nếu trước đó bị TamKhoa
+        // Hóa đơn đã thanh toán hoặc không còn trễ quá 15 ngày -> Mở lại HoatDong cho TẤT CẢ thành viên
+        await db
+            .from('tai_khoan')
+            .update({'trang_thai': 'HoatDong'})
+            .inFilter('ma_tai_khoan', allAccountIds.toList())
+            .eq('trang_thai', 'TamKhoa');
+
         if (user != null && user.trangThai == 'TamKhoa') {
-          await db
-              .from('tai_khoan')
-              .update({'trang_thai': 'HoatDong'})
-              .eq('ma_tai_khoan', accountId);
           AuthService.currentUserNotifier.value = user.copyWith(
             trangThai: 'HoatDong',
           );
-          debugPrint(
-            '[AUTO_UNLOCK] Đã tự động khôi phục HoatDong cho tài khoản $accountId',
-          );
         }
+        debugPrint(
+          '[AUTO_UNLOCK] Đã tự động khôi phục HoatDong cho tất cả thành viên phòng $allAccountIds do hóa đơn đã thanh toán',
+        );
       }
     } catch (e) {
       debugPrint('[AUTO_LOCK] Lỗi kiểm tra cập nhật trạng thái tài khoản: $e');
@@ -2125,15 +2206,13 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
       debugPrint('[REALTIME] Lỗi đăng ký kênh Realtime: ');
     }
 
-    // Polling dự phòng mỗi 2.5 giây đảm bảo 100% không bỏ lỡ sự kiện khi mạng lag hoặc Publication chưa bật
+    // Polling dự phòng mỗi 15 giây đảm bảo 100% không bỏ lỡ sự kiện mà không làm nghẽn mạng
     _realtimePollTimer?.cancel();
-    _realtimePollTimer = Timer.periodic(const Duration(milliseconds: 2500), (
+    _realtimePollTimer = Timer.periodic(const Duration(seconds: 15), (
       _,
     ) {
       _pollCheckApprovals();
     });
-    // Kích hoạt kiểm tra ngay lập tức
-    _pollCheckApprovals();
   }
 
   // ── BẮN THÔNG BÁO NỔI HEAVY-DUTY (HEADS-UP DYNAMIC BANNER TRÊN ĐIỆN THOẠI) ──
@@ -3119,10 +3198,11 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
   }
 
   Future<void> _pollCheckApprovals() async {
-    if (!mounted) return;
+    if (!mounted || _isPollingApprovals) return;
     final maHD = _hopDong?.maHopDong ?? maHopDong;
     if (maHD.isEmpty) return;
 
+    _isPollingApprovals = true;
     try {
       final db = Supabase.instance.client;
 
@@ -3274,7 +3354,10 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
       } catch (e) {
         debugPrint('[POLL] Lỗi poll bảng thong_bao: $e');
       }
-    } catch (_) {}
+    } catch (_) {
+    } finally {
+      _isPollingApprovals = false;
+    }
   }
 
   @override
@@ -4986,7 +5069,7 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
                   iconColor: const Color(0xFF0284C7),
                   iconBg: const Color(0xFFE0F2FE),
                   title: 'Chỉ số điện nước',
-                  subtitle: 'Chốt số ngày 28',
+                  subtitle: 'Chụp & gửi chỉ số',
                   onTap: () => _showMeterReadingModal(),
                 ),
               ),
@@ -5084,7 +5167,7 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
                   iconColor: const Color(0xFF0284C7),
                   iconBg: const Color(0xFFE0F2FE),
                   title: 'Chỉ số điện nước',
-                  subtitle: 'Chốt số ngày 28',
+                  subtitle: 'Chụp & gửi chỉ số',
                   onTap: () => _showMeterReadingModal(),
                 ),
               ),
@@ -10447,13 +10530,8 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
     final bienSoCtrl = TextEditingController(
       text: phuongTienHienTai?['bien_so_xe']?.toString() ?? '',
     );
-    String loaiXeSelected =
-        phuongTienHienTai?['loai_xe']?.toString() ?? 'Xe máy';
-
-    final dsLoaiXe = ['Xe máy', 'Xe tay ga', 'Xe số', 'Xe điện', 'Xe đạp điện'];
-    if (!dsLoaiXe.contains(loaiXeSelected)) {
-      dsLoaiXe.add(loaiXeSelected);
-    }
+    String loaiXeSelected = 'Xe máy';
+    final dsLoaiXe = ['Xe máy'];
 
     bool isSubmitting = false;
 
@@ -10902,7 +10980,7 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
         onTap: (index) {
           setState(() => _selectedTabIndex = index);
           if (index == 0 || index == 2) {
-            _fetchTenantData();
+            _fetchTenantData(isSilent: true);
           }
         },
         type: BottomNavigationBarType.fixed,

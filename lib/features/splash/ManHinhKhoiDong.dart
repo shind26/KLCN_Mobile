@@ -55,7 +55,7 @@ class _SplashScreenState extends State<SplashScreen>
   Future<void> _startLoadingProcess() async {
     // Đảm bảo nạp lại session chính xác từ SharedPreferences
     await AuthService.init();
-    await Future.delayed(const Duration(milliseconds: 2500));
+    await Future.delayed(const Duration(milliseconds: 800));
     if (!mounted) return;
 
     final isLoggedIn = AuthService.isLoggedIn;
@@ -77,8 +77,20 @@ class _SplashScreenState extends State<SplashScreen>
         final status = (accRes?['trang_thai']?.toString() ?? '').trim();
         if (status.toLowerCase() == 'tamkhoa') {
           isAccountLocked = true;
-          lockedMessage = 'Tài khoản đang bị tạm khóa. Vui lòng liên hệ BQL: 0328.004.663 để được hỗ trợ!';
+          lockedMessage =
+              'Tài khoản đang bị tạm khóa. Vui lòng liên hệ BQL: 0328.004.663 để được hỗ trợ!';
           await AuthService.logout();
+        } else if (currentUser.vaiTro == 'CuDan') {
+          // Tự động quét kiểm tra trễ hạn hóa đơn quá 15 ngày ngay khi mở app
+          final lockReason =
+              await AuthService.kiemTraVaTamKhoaNeuTreHan15Ngay(
+                currentUser.maTaiKhoan,
+              );
+          if (lockReason != null) {
+            isAccountLocked = true;
+            lockedMessage = lockReason;
+            await AuthService.logout();
+          }
         }
       } catch (e) {
         debugPrint('[SplashScreen] Lỗi kiểm tra trạng thái tài khoản: $e');
