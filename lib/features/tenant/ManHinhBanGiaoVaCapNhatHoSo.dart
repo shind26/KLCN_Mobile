@@ -1,3 +1,4 @@
+import 'package:nhatro_kieugiang/core/services/DichVuHoSoKhachThue.dart';
 import 'dart:convert';
 import 'dart:math';
 import 'package:flutter/foundation.dart';
@@ -646,6 +647,8 @@ class _ManHinhBanGiaoVaCapNhatHoSoState
 
     try {
       final db = Supabase.instance.client;
+      await ensureUniqueTenantCccd(db, widget.maKhach, cccd);
+
 
       // ── BƯỚC A: TẢI ẢNH CCCD LÊN STORAGE HOẶC FALLBACK BASE64 (CHỈ KHI CÓ CHỌN MỚI) ──
       String? uploadedUrlMatTruoc;
@@ -728,35 +731,7 @@ class _ManHinhBanGiaoVaCapNhatHoSoState
         updateKt['anh_cccd_mat_sau'] = uploadedUrlMatSau;
       }
 
-      // Xử lý chống xung đột UNIQUE CCCD (khach_thue_cccd_key)
-      if (cccd.isNotEmpty) {
-        try {
-          final dupKt = await db
-              .from('khach_thue')
-              .select('ma_khach')
-              .eq('cccd', cccd)
-              .neq('ma_khach', widget.maKhach)
-              .maybeSingle();
-
-          if (dupKt != null && dupKt['ma_khach'] != null) {
-            final oldMaKhach = dupKt['ma_khach'].toString();
-            debugPrint(
-              'Phát hiện trùng CCCD với hồ sơ cũ $oldMaKhach, đang giải phóng CCCD cũ để cập nhật hồ sơ mới...',
-            );
-            await db
-                .from('khach_thue')
-                .update({'cccd': null})
-                .eq('ma_khach', oldMaKhach);
-          }
-        } catch (eDup) {
-          debugPrint('Lỗi kiểm tra giải phóng trùng CCCD: $eDup');
-        }
-      }
-
-      await db
-          .from('khach_thue')
-          .update(updateKt)
-          .eq('ma_khach', widget.maKhach);
+      await saveTenantProfile(db, widget.maKhach, updateKt);
 
       // ── BƯỚC C: LƯU PHƯƠNG TIỆN XE (NẾU CÓ) ──
       if (_coPhuongTien && _danhSachXe.isNotEmpty) {
@@ -880,7 +855,7 @@ class _ManHinhBanGiaoVaCapNhatHoSoState
         ThongBaoHelper.hienToast(
           context,
           tieuDe: 'Lỗi hoàn tất hồ sơ',
-          noiDung: 'Lỗi trong quá trình hoàn tất: $e',
+          noiDung: tenantProfileSaveMessage(e),
           type: ThongBaoType.thatBai,
         );
       }

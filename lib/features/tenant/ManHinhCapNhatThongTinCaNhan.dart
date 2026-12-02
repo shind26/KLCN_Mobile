@@ -1,3 +1,4 @@
+import 'package:nhatro_kieugiang/core/services/DichVuHoSoKhachThue.dart';
 import 'dart:convert';
 import 'dart:math';
 import 'package:flutter/foundation.dart';
@@ -358,6 +359,8 @@ class _ManHinhCapNhatThongTinCaNhanState
 
     try {
       final db = Supabase.instance.client;
+      await ensureUniqueTenantCccd(db, widget.maKhach, cccd);
+
 
       // 1. TẢI ẢNH CCCD LÊN STORAGE NẾU CÓ CHỌN MỚI
       String? uploadedUrlMatTruoc;
@@ -435,10 +438,7 @@ class _ManHinhCapNhatThongTinCaNhanState
         updateKt['anh_cccd_mat_sau'] = uploadedUrlMatSau;
       }
 
-      await db
-          .from('khach_thue')
-          .update(updateKt)
-          .eq('ma_khach', widget.maKhach);
+      await saveTenantProfile(db, widget.maKhach, updateKt);
 
       // Cập nhật tên trong tài khoản
       await db
@@ -481,7 +481,7 @@ class _ManHinhCapNhatThongTinCaNhanState
         setState(() => _isSubmitting = false);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Lỗi khi lưu thông tin: $e'),
+            content: Text(tenantProfileSaveMessage(e)),
             backgroundColor: const Color(0xFFDC2626),
             behavior: SnackBarBehavior.floating,
           ),

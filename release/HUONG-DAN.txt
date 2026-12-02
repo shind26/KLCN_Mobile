@@ -1,0 +1,22 @@
+PHAT HANH NHA TRO KIEU GIANG - ANDROID
+
+1. Tai file nhatro-kieugiang-1.0.0.apk trong thu muc nay len Google Drive.
+2. Bam chuot phai file tren Drive > Chia se.
+3. Trong Quyen truy cap chung, chon Bat ky ai co duong lien ket.
+4. Chon vai tro Nguoi xem > Sao chep duong lien ket > Xong.
+5. Mo link vua sao chep trong Chrome tren may tinh.
+6. Menu ba cham > Truyen, luu va chia se > Tao ma QR > Tai xuong.
+7. Quet thu QR bang dien thoai, bam Tai xuong, mo APK va chon Cai dat.
+   Neu Android yeu cau, cap quyen cai ung dung cho trinh duyet/ung dung tep.
+
+Thu mo link bang cua so an danh de kiem tra nguoi nhan khong can dang nhap.
+QR mo trang Drive; nguoi nhan can bam Tai xuong de lay APK.
+File APK chi cai tren Android, khong cai tren iPhone.
+
+Ban nay duoc build o che do release, dung khoa debug theo cau hinh hien tai.
+Chua kiem thu truc tiep tren dien thoai.
+Da chay thanh cong 7 kiem thu Flutter hien co.
+
+Huong dan Google:
+https://support.google.com/drive/answer/7166529?hl=vi
+https://support.google.com/chrome/answer/10051760?hl=vi

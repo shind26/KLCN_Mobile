@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:nhatro_kieugiang/data/models/MoHinhGiaDienNuoc.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -97,8 +98,9 @@ class _MeterReadingScreenState extends State<MeterReadingScreen>
   bool _isLoading = true;
   double _chiSoDienTruoc = 210.0;
   double _chiSoNuocTruoc = 36.0;
-  double _donGiaDien = 3500;
-  double _donGiaNuoc = 4000;
+  double _donGiaDien = 0;
+  double _donGiaNuoc = 0;
+  String? _loiTaiDuLieu;
   String _maCongTo = '#CTO-P302';
   String _maDongHo = '#DHN-P302';
 
@@ -151,33 +153,33 @@ class _MeterReadingScreenState extends State<MeterReadingScreen>
   Future<void> _loadFromSupabase() async {
     setState(() {
       _isLoading = true;
+      _loiTaiDuLieu = null;
     });
 
     try {
       final db = Supabase.instance.client;
 
-      // 1. Tải đơn giá dịch vụ điện & nước
-      try {
-        final dvRows = await db
-            .from('dich_vu')
-            .select('ma_dich_vu, don_gia')
-            .inFilter('ma_dich_vu', ['DV_DIEN', 'DV_NUOC']);
-
-        for (final r in (dvRows as List)) {
-          final code = r['ma_dich_vu']?.toString();
-          final price = double.tryParse(r['don_gia']?.toString() ?? '');
-          if (price != null) {
-            if (code == 'DV_DIEN') _donGiaDien = price;
-            if (code == 'DV_NUOC') _donGiaNuoc = price;
-          }
-        }
-      } catch (e) {
-        debugPrint('Lỗi tải đơn giá dịch vụ: $e');
+      // Lấy đơn giá đã chốt của đúng hợp đồng, không đọc bảng dịch vụ.
+      final cleanHd = widget.maHopDong.trim().replaceAll(' ', '');
+      if (cleanHd.isEmpty) throw StateError('Thiếu mã hợp đồng');
+      final contract = await db
+          .from('hop_dong')
+          .select('don_gia_dien, don_gia_nuoc')
+          .eq('ma_hop_dong', cleanHd)
+          .maybeSingle();
+      final rates = GiaDienNuocHopDong.fromJson(contract ?? {});
+      if (!rates.daXacNhan) {
+        if (mounted)
+          setState(() {
+            _loiTaiDuLieu =
+                'Hợp đồng chưa có đơn giá điện, nước được xác nhận. Vui lòng liên hệ ban quản lý.';
+            _isLoading = false;
+          });
+        return;
       }
+      _donGiaDien = rates.donGiaDien!;
+      _donGiaNuoc = rates.donGiaNuoc!;
 
-      final cleanHd =
-          (widget.maHopDong.trim().isEmpty ? 'HD001' : widget.maHopDong)
-              .replaceAll(' ', '');
       final now = DateTime.now();
       final thang = now.month.toString().padLeft(2, '0');
       final nam = now.year.toString();
@@ -272,7 +274,9 @@ class _MeterReadingScreenState extends State<MeterReadingScreen>
           final chiSoList = await db
               .from('chi_so_dien_nuoc')
               .select()
-              .or('ma_hop_dong.eq.$cleanHd,ma_ky.ilike.%$cleanHd%,ma_ky.ilike.%$hdPart%');
+              .or(
+                'ma_hop_dong.eq.$cleanHd,ma_ky.ilike.%$cleanHd%,ma_ky.ilike.%$hdPart%',
+              );
           list = List<Map<String, dynamic>>.from(chiSoList as List);
         } catch (_) {}
 
@@ -394,20 +398,14 @@ class _MeterReadingScreenState extends State<MeterReadingScreen>
           double prevDien = 0.0;
           double prevNuoc = 0.0;
           if (prevKy != null) {
-            prevDien = double.tryParse(
-                  prevKy['chi_so_dien_moi']?.toString() ?? '',
-                ) ??
-                double.tryParse(
-                  prevKy['chi_so_dien_cu']?.toString() ?? '0',
-                ) ??
+            prevDien =
+                double.tryParse(prevKy['chi_so_dien_moi']?.toString() ?? '') ??
+                double.tryParse(prevKy['chi_so_dien_cu']?.toString() ?? '0') ??
                 0.0;
 
-            prevNuoc = double.tryParse(
-                  prevKy['chi_so_nuoc_moi']?.toString() ?? '',
-                ) ??
-                double.tryParse(
-                  prevKy['chi_so_nuoc_cu']?.toString() ?? '0',
-                ) ??
+            prevNuoc =
+                double.tryParse(prevKy['chi_so_nuoc_moi']?.toString() ?? '') ??
+                double.tryParse(prevKy['chi_so_nuoc_cu']?.toString() ?? '0') ??
                 0.0;
           }
 
@@ -433,20 +431,27 @@ class _MeterReadingScreenState extends State<MeterReadingScreen>
             final cleanMaPhong = widget.maPhong.trim();
             final pNum = cleanMaPhong.replaceAll(RegExp(r'[^0-9]'), '');
             try {
-              await db.from('phong').update({
-                if (_chiSoDienTruoc > 0) 'chi_so_dien': _chiSoDienTruoc,
-                if (_chiSoNuocTruoc > 0) 'chi_so_nuoc': _chiSoNuocTruoc,
-                'ngay_cap_nhat_chi_so': DateTime.now().toIso8601String(),
-              }).or('ma_phong.eq.$cleanMaPhong,ma_phong.eq.P$pNum,ma_phong.eq.$pNum');
+              await db
+                  .from('phong')
+                  .update({
+                    if (_chiSoDienTruoc > 0) 'chi_so_dien': _chiSoDienTruoc,
+                    if (_chiSoNuocTruoc > 0) 'chi_so_nuoc': _chiSoNuocTruoc,
+                    'ngay_cap_nhat_chi_so': DateTime.now().toIso8601String(),
+                  })
+                  .or(
+                    'ma_phong.eq.$cleanMaPhong,ma_phong.eq.P$pNum,ma_phong.eq.$pNum',
+                  );
             } catch (_) {}
           }
         }
       } catch (e) {
         debugPrint('Lỗi tải bảng chi_so_dien_nuoc: $e');
-        _chiSoDienTruoc =
-            (phongChiSoDien != null && phongChiSoDien > 0) ? phongChiSoDien : 0.0;
-        _chiSoNuocTruoc =
-            (phongChiSoNuoc != null && phongChiSoNuoc > 0) ? phongChiSoNuoc : 0.0;
+        _chiSoDienTruoc = (phongChiSoDien != null && phongChiSoDien > 0)
+            ? phongChiSoDien
+            : 0.0;
+        _chiSoNuocTruoc = (phongChiSoNuoc != null && phongChiSoNuoc > 0)
+            ? phongChiSoNuoc
+            : 0.0;
       }
 
       _maCongTo = '#CTO-${widget.maPhong}';
@@ -462,6 +467,8 @@ class _MeterReadingScreenState extends State<MeterReadingScreen>
       if (mounted) {
         setState(() {
           _isLoading = false;
+          _loiTaiDuLieu =
+              'Chưa thể tải chỉ số và đơn giá hợp đồng. Vui lòng kiểm tra mạng và thử lại.';
         });
       }
     }
@@ -488,9 +495,7 @@ class _MeterReadingScreenState extends State<MeterReadingScreen>
     donGiaNuoc: _donGiaNuoc,
   );
 
-  String _formatCurrency(double v) {
-    return '${v.toInt().toString().replaceAllMapped(RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'), (m) => '${m[1]}.')}đ';
-  }
+  String _formatCurrency(double v) => GiaDienNuocHopDong.hienGia(v);
 
   // ── Ràng buộc thực tế ────────────────────────────────────
   bool get _dienOk =>
@@ -1187,6 +1192,27 @@ class _MeterReadingScreenState extends State<MeterReadingScreen>
             ? const LoadingMeoMeo(
                 message: 'Đang tải chỉ số điện nước...',
                 subMessage: 'Đợi mèo con kiểm tra công tơ xíu nha~ 🐾',
+              )
+            : _loiTaiDuLieu != null
+            ? Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(_loiTaiDuLieu!, textAlign: TextAlign.center),
+                      const SizedBox(height: 16),
+                      ElevatedButton(
+                        onPressed: _loadFromSupabase,
+                        child: const Text('Thử lại'),
+                      ),
+                      TextButton(
+                        onPressed: () => Navigator.maybePop(context),
+                        child: const Text('Quay lại'),
+                      ),
+                    ],
+                  ),
+                ),
               )
             : SlideTransition(
                 position: _slideAnimation,
@@ -1988,9 +2014,7 @@ class _MeterReadingScreenState extends State<MeterReadingScreen>
                 width: double.infinity,
                 height: 125,
                 decoration: BoxDecoration(
-                  color: hasImage
-                      ? Colors.black
-                      : const Color(0xFFF8FAFC),
+                  color: hasImage ? Colors.black : const Color(0xFFF8FAFC),
                   borderRadius: BorderRadius.circular(14),
                   border: Border.all(
                     color: isScanning
@@ -2019,7 +2043,9 @@ class _MeterReadingScreenState extends State<MeterReadingScreen>
                             decoration: BoxDecoration(
                               color: Colors.white,
                               shape: BoxShape.circle,
-                              border: Border.all(color: const Color(0xFFE2E8F0)),
+                              border: Border.all(
+                                color: const Color(0xFFE2E8F0),
+                              ),
                             ),
                             child: const Icon(
                               Icons.camera_alt_outlined,
@@ -2029,7 +2055,9 @@ class _MeterReadingScreenState extends State<MeterReadingScreen>
                           ),
                           const SizedBox(height: 8),
                           Text(
-                            isDien ? 'Chụp ảnh công tơ điện' : 'Chụp ảnh đồng hồ nước',
+                            isDien
+                                ? 'Chụp ảnh công tơ điện'
+                                : 'Chụp ảnh đồng hồ nước',
                             style: const TextStyle(
                               color: Color(0xFF0F172A),
                               fontWeight: FontWeight.bold,
@@ -2184,7 +2212,11 @@ class _MeterReadingScreenState extends State<MeterReadingScreen>
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          const Icon(Icons.refresh_rounded, size: 14, color: Color(0xFF64748B)),
+                          const Icon(
+                            Icons.refresh_rounded,
+                            size: 14,
+                            color: Color(0xFF64748B),
+                          ),
                           const SizedBox(width: 4),
                           const Text(
                             'Chụp lại ảnh khác',
@@ -2478,7 +2510,11 @@ class _MeterReadingScreenState extends State<MeterReadingScreen>
       ),
       child: Row(
         children: [
-          const Icon(Icons.check_circle_rounded, color: Color(0xFF09638E), size: 14),
+          const Icon(
+            Icons.check_circle_rounded,
+            color: Color(0xFF09638E),
+            size: 14,
+          ),
           const SizedBox(width: 6),
           Expanded(
             child: Text(
@@ -2637,9 +2673,7 @@ class _MeterReadingScreenState extends State<MeterReadingScreen>
       decoration: BoxDecoration(
         color: const Color(0xFFF8FAFC),
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: const Color(0xFFE2E8F0),
-        ),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,

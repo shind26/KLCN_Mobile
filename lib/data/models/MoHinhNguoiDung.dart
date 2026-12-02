@@ -1,7 +1,6 @@
 class UserModel {
   final String maTaiKhoan;
   final String tenDangNhap;
-  final String matKhau;
   final String vaiTro;
   final String coSoVanHanh;
   final String? ngayTao;
@@ -12,7 +11,6 @@ class UserModel {
   UserModel({
     required this.maTaiKhoan,
     required this.tenDangNhap,
-    this.matKhau = '',
     required this.vaiTro,
     required this.coSoVanHanh,
     this.ngayTao,
@@ -25,7 +23,6 @@ class UserModel {
     return UserModel(
       maTaiKhoan: json['ma_tai_khoan']?.toString() ?? '',
       tenDangNhap: json['ten_dang_nhap']?.toString() ?? '',
-      matKhau: json['mat_khau']?.toString() ?? '',
       vaiTro: json['vai_tro']?.toString() ?? 'KhachThue',
       coSoVanHanh: json['co_so_van_hanh']?.toString() ?? '',
       ngayTao: json['ngay_tao']?.toString(),
@@ -55,13 +52,18 @@ class UserModel {
   String get tenHienThi =>
       (hoTen != null && hoTen!.trim().isNotEmpty) ? hoTen!.trim() : tenDangNhap;
 
+  bool get isTenant => const {
+    'KhachThue',
+    'Đại diện hợp đồng',
+    'Thành viên ở cùng',
+  }.contains(vaiTro);
+
   bool get isAdmin => vaiTro.toLowerCase() == 'admin';
   bool get isActive => trangThai.toLowerCase() == 'hoatdong';
 
   UserModel copyWith({
     String? maTaiKhoan,
     String? tenDangNhap,
-    String? matKhau,
     String? vaiTro,
     String? coSoVanHanh,
     String? ngayTao,
@@ -72,7 +74,6 @@ class UserModel {
     return UserModel(
       maTaiKhoan: maTaiKhoan ?? this.maTaiKhoan,
       tenDangNhap: tenDangNhap ?? this.tenDangNhap,
-      matKhau: matKhau ?? this.matKhau,
       vaiTro: vaiTro ?? this.vaiTro,
       coSoVanHanh: coSoVanHanh ?? this.coSoVanHanh,
       ngayTao: ngayTao ?? this.ngayTao,

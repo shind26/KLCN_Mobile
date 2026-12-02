@@ -14,7 +14,8 @@ import 'package:nhatro_kieugiang/core/utils/LienHeHelper.dart';
 
 class LoginScreen extends StatefulWidget {
   final String? accountLockedMessage;
-  const LoginScreen({super.key, this.accountLockedMessage});
+  final bool forceReauthentication;
+  const LoginScreen({super.key, this.accountLockedMessage, this.forceReauthentication = false});
 
   @override
   State<LoginScreen> createState() => _LoginScreenState();
@@ -112,7 +113,7 @@ class _LoginScreenState extends State<LoginScreen>
   }
 
   Future<void> _loadSavedCredentials() async {
-    if (AuthService.isLoggedIn && mounted) {
+    if (AuthService.isLoggedIn && !widget.forceReauthentication && mounted) {
       WidgetsBinding.instance.addPostFrameCallback((_) async {
         if (!mounted) return;
         final currentUser = AuthService.currentUser;

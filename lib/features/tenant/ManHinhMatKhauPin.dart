@@ -1,10 +1,8 @@
-import 'dart:convert';
+import 'package:nhatro_kieugiang/core/services/DichVuTinNhan.dart';
 import 'package:flutter/material.dart';
 import 'package:nhatro_kieugiang/core/services/DichVuThongBaoHeThong.dart';
 import 'package:nhatro_kieugiang/core/services/DichVuXacThuc.dart';
 import 'package:nhatro_kieugiang/core/utils/ThongBaoHelper.dart';
-import 'package:nhatro_kieugiang/data/models/MoHinhNguoiDung.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 /// Màn hình Đổi Mật Khẩu dành cho Cư Dân
@@ -230,25 +228,14 @@ class _ManHinhMatKhauPinState extends State<ManHinhMatKhauPin> {
           .update({'mat_khau': hashedNewPass})
           .eq('ma_tai_khoan', user.maTaiKhoan);
 
-      // Cập nhật lại AuthService & SharedPreferences
-      final updatedUser = UserModel(
-        maTaiKhoan: user.maTaiKhoan,
-        tenDangNhap: user.tenDangNhap,
-        matKhau: hashedNewPass,
-        vaiTro: user.vaiTro,
-        coSoVanHanh: user.coSoVanHanh,
-        ngayTao: user.ngayTao,
-        trangThai: user.trangThai,
-        hoTen: user.hoTen,
-      );
-      AuthService.currentUserNotifier.value = updatedUser;
-      try {
-        final prefs = await SharedPreferences.getInstance();
-        await prefs.setString(
-          'auth_current_user_json',
-          jsonEncode(updatedUser.toJson()),
+      // Hash chỉ dùng để gửi yêu cầu đổi mật khẩu, không đưa vào hồ sơ/phiên.
+      await AuthService.updateCurrentUser(user);
+      if (user.isTenant) {
+        MessagingService.instance.prepareLoginSession(
+          userId: user.maTaiKhoan, username: user.tenDangNhap,
+          password: newPass, remember: await AuthService.getRememberMe(),
         );
-      } catch (_) {}
+      }
 
       if (!mounted) return;
       setState(() {
@@ -274,13 +261,13 @@ class _ManHinhMatKhauPinState extends State<ManHinhMatKhauPin> {
         type: ThongBaoType.thanhCong,
         nutText: 'Đã hiểu',
       );
-    } catch (e) {
+    } catch (_) {
       if (!mounted) return;
       setState(() => _isSavingPassword = false);
       ThongBaoHelper.hienThongBao(
         context,
         tieuDe: 'Cập Nhật Thất Bại',
-        noiDung: 'Lỗi trong quá trình cập nhật mật khẩu: $e',
+        noiDung: 'Chưa thể đổi mật khẩu. Vui lòng thử lại sau ít phút.',
         type: ThongBaoType.thatBai,
       );
     }

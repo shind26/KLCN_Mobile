@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:nhatro_kieugiang/core/services/DichVuTinNhan.dart';
 
 import 'package:bcrypt/bcrypt.dart';
 import 'package:flutter/foundation.dart';
@@ -10,6 +11,19 @@ class AuthService {
   static const String _keyCurrentUser = 'auth_current_user_json';
   static const String _keySavedUsername = 'saved_login_username';
   static const String _keyRememberMe = 'saved_remember_me';
+  static const String _profileColumns =
+      'ma_tai_khoan, ten_dang_nhap, vai_tro, co_so_van_hanh, '
+      'ngay_tao, trang_thai, ho_ten, da_doi_mat_khau';
+
+  static Future<void> _saveSession(
+    SharedPreferences prefs,
+    UserModel user,
+  ) async {
+    if (!await prefs.setString(_keyCurrentUser, jsonEncode(user.toJson()))) {
+      await prefs.remove(_keyCurrentUser);
+      throw StateError('Không thể lưu phiên đăng nhập.');
+    }
+  }
 
   static final ValueNotifier<UserModel?> currentUserNotifier =
       ValueNotifier<UserModel?>(null);
@@ -29,8 +43,8 @@ class AuthService {
         if (BCrypt.checkpw(plainPassword, storedHashOrPassword)) {
           return true;
         }
-      } catch (e) {
-        debugPrint('BCrypt checkpw error: $e');
+      } catch (_) {
+        debugPrint('Không thể kiểm tra mật khẩu.');
       }
 
       // Chuẩn hóa tiền tố $2b$ / $2y$ sang $2a$ nếu thư viện yêu cầu format chuẩn
@@ -56,8 +70,8 @@ class AuthService {
     try {
       final salt = BCrypt.gensalt(logRounds: 11);
       return BCrypt.hashpw(plainPassword, salt);
-    } catch (e) {
-      debugPrint('Lỗi BCrypt hashPassword: $e');
+    } catch (_) {
+      debugPrint('Không thể mã hóa mật khẩu bằng cấu hình ban đầu.');
       return BCrypt.hashpw(plainPassword, BCrypt.gensalt());
     }
   }
@@ -77,18 +91,26 @@ class AuthService {
         return;
       }
       final userJsonStr = prefs.getString(_keyCurrentUser);
-      debugPrint(
-        '>>> [AuthService.init] Đang đọc session từ SharedPreferences: $userJsonStr',
-      );
       if (userJsonStr != null && userJsonStr.isNotEmpty) {
+        // Xóa bản cũ trước khi đọc: kể cả JSON hỏng cũng không giữ lại mật khẩu/hash.
+        if (!await prefs.remove(_keyCurrentUser)) {
+          throw StateError('Không thể làm sạch phiên đăng nhập cũ.');
+        }
         final Map<String, dynamic> userMap = jsonDecode(userJsonStr);
         final localUser = UserModel.fromJson(userMap);
+        if (localUser.maTaiKhoan.trim().isEmpty ||
+            localUser.tenDangNhap.trim().isEmpty) {
+          await logout();
+          return;
+        }
+        // Chỉ ghi lại các trường hồ sơ được cho phép, trước cả truy vấn mạng.
+        await _saveSession(prefs, localUser);
 
         // Kiểm tra trực tiếp trạng thái tài khoản từ Supabase để chống lọt tài khoản bị TamKhoa
         try {
           final res = await Supabase.instance.client
               .from('tai_khoan')
-              .select()
+              .select(_profileColumns)
               .eq('ma_tai_khoan', localUser.maTaiKhoan)
               .maybeSingle();
           if (res != null) {
@@ -98,7 +120,8 @@ class AuthService {
             final dbStatus =
                 (res['trang_thai']?.toString() ?? latestUser.trangThai).trim();
             final stLower = dbStatus.toLowerCase();
-            final isLocked = stLower == 'khoa' ||
+            final isLocked =
+                stLower == 'khoa' ||
                 stLower.contains('khoa') ||
                 stLower.contains('khoá') ||
                 stLower == 'inactive' ||
@@ -111,27 +134,28 @@ class AuthService {
               await logout();
               return;
             }
-            currentUserNotifier.value = latestUser.copyWith(matKhau: '');
+            await _saveSession(prefs, latestUser);
+            currentUserNotifier.value = latestUser;
             return;
           }
-        } catch (eDb) {
-          debugPrint('>>> [AuthService.init] Lỗi đồng bộ Supabase: $eDb');
+        } catch (_) {
+          debugPrint('Chưa thể đồng bộ thông tin tài khoản.');
         }
 
         if (!localUser.isActive) {
           await logout();
           return;
         }
-        currentUserNotifier.value = localUser.copyWith(matKhau: '');
+        currentUserNotifier.value = localUser;
         debugPrint(
           '>>> [AuthService.init] Phục hồi phiên đăng nhập thành công: ${currentUserNotifier.value?.tenDangNhap} (Vai trò: ${currentUserNotifier.value?.vaiTro})',
         );
       } else {
         currentUserNotifier.value = null;
       }
-    } catch (e) {
-      debugPrint('Lỗi khởi tạo AuthService: $e');
-      currentUserNotifier.value = null;
+    } catch (_) {
+      debugPrint('Không thể khôi phục phiên đăng nhập.');
+      await logout();
     }
   }
 
@@ -150,7 +174,7 @@ class AuthService {
     try {
       final res = await Supabase.instance.client
           .from('tai_khoan')
-          .select()
+          .select('$_profileColumns, mat_khau')
           .eq('ten_dang_nhap', username.trim())
           .maybeSingle();
 
@@ -187,21 +211,24 @@ class AuthService {
           stLower.contains('khoá')) {
         return (
           success: false,
-          error: 'Tài khoản đã bị khóa bởi Ban Quản Lý. Vui lòng liên hệ BQL (0328.004.663) để được hỗ trợ!',
+          error:
+              'Tài khoản đã bị khóa bởi Ban Quản Lý. Vui lòng liên hệ BQL (0328.004.663) để được hỗ trợ!',
           user: null,
         );
       }
       if (stLower == 'tamkhoa') {
         return (
           success: false,
-          error: 'Tài khoản đang bị tạm khóa. Vui lòng liên hệ BQL (0328.004.663) để được hỗ trợ!',
+          error:
+              'Tài khoản đang bị tạm khóa. Vui lòng liên hệ BQL (0328.004.663) để được hỗ trợ!',
           user: null,
         );
       }
       if (!user.isActive) {
         return (
           success: false,
-          error: 'Tài khoản hiện không hoạt động. Vui lòng liên hệ Ban Quản Lý!',
+          error:
+              'Tài khoản hiện không hoạt động. Vui lòng liên hệ Ban Quản Lý!',
           user: null,
         );
       }
@@ -218,13 +245,13 @@ class AuthService {
         }
       }
 
-      // BẢO MẬT: Xóa bỏ mật khẩu/hash khỏi UserModel trước khi đưa vào State RAM và lưu phiên
-      final safeUser = user.copyWith(matKhau: '');
+      // UserModel chỉ chứa hồ sơ, không có trường mật khẩu/hash.
+
 
       // Lưu phiên đăng nhập nếu được chọn ghi nhớ
       final prefs = await SharedPreferences.getInstance();
       if (rememberMe) {
-        await prefs.setString(_keyCurrentUser, jsonEncode(safeUser.toJson()));
+        await _saveSession(prefs, user);
         await prefs.setString(_keySavedUsername, username.trim());
         await prefs.setBool(_keyRememberMe, true);
       } else {
@@ -233,12 +260,22 @@ class AuthService {
         await prefs.setBool(_keyRememberMe, false);
       }
 
-      // Cập nhật State toàn cục trong RAM cho phiên hiện tại (không lưu mật khẩu/hash)
-      currentUserNotifier.value = safeUser;
+      // Start chat authentication using the same login request; no second prompt.
+      if (user.isTenant && user.daDoiMatKhau) {
+        MessagingService.instance.prepareLoginSession(
+          userId: user.maTaiKhoan, username: user.tenDangNhap,
+          password: password, remember: rememberMe,
+        );
+      } else {
+        await MessagingService.instance.clearSession();
+      }
 
-      return (success: true, error: null, user: safeUser);
-    } catch (e) {
-      debugPrint('Lỗi AuthService.login: $e');
+      // Cập nhật State toàn cục trong RAM cho phiên hiện tại (không lưu mật khẩu/hash)
+      currentUserNotifier.value = user;
+
+      return (success: true, error: null, user: user);
+    } catch (_) {
+      debugPrint('Không thể hoàn tất đăng nhập.');
       return (
         success: false,
         error: 'Lỗi kết nối cơ sở dữ liệu. Vui lòng thử lại!',
@@ -254,14 +291,15 @@ class AuthService {
       final cleanPhone = phone.trim();
       final res = await Supabase.instance.client
           .from('tai_khoan')
-          .select()
+          .select(_profileColumns)
           .eq('ten_dang_nhap', cleanPhone)
           .maybeSingle();
 
       UserModel user;
       if (res != null) {
         user = UserModel.fromJson(Map<String, dynamic>.from(res));
-        final dbStatus = (res['trang_thai']?.toString() ?? user.trangThai).trim();
+        final dbStatus = (res['trang_thai']?.toString() ?? user.trangThai)
+            .trim();
         final stLower = dbStatus.toLowerCase();
         if (stLower == 'khoa' ||
             stLower == 'đã khóa' ||
@@ -273,21 +311,24 @@ class AuthService {
             stLower.contains('khoá')) {
           return (
             success: false,
-            error: 'Tài khoản đã bị khóa bởi Ban Quản Lý. Vui lòng liên hệ BQL (0328.004.663) để được hỗ trợ!',
+            error:
+                'Tài khoản đã bị khóa bởi Ban Quản Lý. Vui lòng liên hệ BQL (0328.004.663) để được hỗ trợ!',
             user: null,
           );
         }
         if (stLower == 'tamkhoa') {
           return (
             success: false,
-            error: 'Tài khoản đang bị tạm khóa. Vui lòng liên hệ BQL (0328.004.663) để được hỗ trợ!',
+            error:
+                'Tài khoản đang bị tạm khóa. Vui lòng liên hệ BQL (0328.004.663) để được hỗ trợ!',
             user: null,
           );
         }
         if (!user.isActive) {
           return (
             success: false,
-            error: 'Tài khoản hiện không hoạt động. Vui lòng liên hệ Ban Quản Lý!',
+            error:
+                'Tài khoản hiện không hoạt động. Vui lòng liên hệ Ban Quản Lý!',
             user: null,
           );
         }
@@ -320,14 +361,11 @@ class AuthService {
         try {
           await Supabase.instance.client.from('tai_khoan').insert(newUserData);
           user = UserModel.fromJson(newUserData);
-        } catch (e) {
-          debugPrint(
-            'Tạo tài khoản Supabase thất bại, sử dụng phiên local: $e',
-          );
+        } catch (_) {
+          debugPrint('Chưa thể tạo tài khoản trên máy chủ.');
           user = UserModel(
             maTaiKhoan: newAccountCode,
             tenDangNhap: cleanPhone,
-            matKhau: 'otp_verified',
             vaiTro: 'KhachThue',
             coSoVanHanh: 'Kiêu Giang House',
             trangThai: 'HoatDong',
@@ -335,20 +373,17 @@ class AuthService {
         }
       }
 
-      // BẢO MẬT: Xóa bỏ thông tin mật khẩu/token xác thực trước khi lưu session
-      final safeUser = user.copyWith(matKhau: '');
-
       // Lưu phiên đăng nhập
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_keyCurrentUser, jsonEncode(safeUser.toJson()));
+      await _saveSession(prefs, user);
       await prefs.setString(_keySavedUsername, cleanPhone);
 
       // Cập nhật State toàn cục
-      currentUserNotifier.value = safeUser;
+      currentUserNotifier.value = user;
 
-      return (success: true, error: null, user: safeUser);
-    } catch (e) {
-      debugPrint('Lỗi loginWithPhoneOtp: $e');
+      return (success: true, error: null, user: user);
+    } catch (_) {
+      debugPrint('Không thể hoàn tất đăng nhập bằng mã xác nhận.');
       return (
         success: false,
         error: 'Lỗi xác thực OTP. Vui lòng thử lại!',
@@ -364,12 +399,13 @@ class AuthService {
       await prefs.remove(_keyCurrentUser);
       await prefs.remove(_keySavedUsername);
       await prefs.setBool(_keyRememberMe, false);
+      await MessagingService.instance.clearSession();
       currentUserNotifier.value = null;
       debugPrint(
         '>>> [AuthService.logout] Đã đăng xuất và xóa toàn bộ session lưu',
       );
-    } catch (e) {
-      debugPrint('Lỗi khi đăng xuất: $e');
+    } catch (_) {
+      debugPrint('Không thể xóa phiên đăng nhập trên thiết bị.');
       currentUserNotifier.value = null;
     }
   }
@@ -389,12 +425,11 @@ class AuthService {
   /// Cập nhật user hiện tại và lưu vào SharedPreferences
   static Future<void> updateCurrentUser(UserModel updatedUser) async {
     try {
-      final safeUser = updatedUser.copyWith(matKhau: '');
-      currentUserNotifier.value = safeUser;
+      currentUserNotifier.value = updatedUser;
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_keyCurrentUser, jsonEncode(safeUser.toJson()));
-    } catch (e) {
-      debugPrint('Lỗi updateCurrentUser: $e');
+      await _saveSession(prefs, updatedUser);
+    } catch (_) {
+      debugPrint('Không thể lưu thông tin phiên đăng nhập.');
     }
   }
 

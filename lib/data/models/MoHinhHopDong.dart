@@ -1,6 +1,9 @@
+import 'MoHinhGiaDienNuoc.dart';
+
 /// Model cho bảng `hop_dong`
 class HopDongModel {
   final String maHopDong;
+  final GiaDienNuocHopDong giaDienNuoc;
   final String ngayBd;
   final String ngayKt;
   final num tienDatCoc;
@@ -18,6 +21,7 @@ class HopDongModel {
 
   HopDongModel({
     required this.maHopDong,
+    this.giaDienNuoc = const GiaDienNuocHopDong(),
     required this.ngayBd,
     required this.ngayKt,
     required this.tienDatCoc,
@@ -39,6 +43,7 @@ class HopDongModel {
 
   factory HopDongModel.fromJson(Map<String, dynamic> json) {
     return HopDongModel(
+      giaDienNuoc: GiaDienNuocHopDong.fromJson(json),
       maHopDong: json['ma_hop_dong']?.toString() ?? '',
       ngayBd: json['ngay_bd']?.toString() ?? '',
       ngayKt: json['ngay_kt']?.toString() ?? '',

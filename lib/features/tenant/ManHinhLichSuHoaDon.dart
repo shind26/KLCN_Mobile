@@ -150,7 +150,6 @@ class _InvoiceHistoryScreenState extends State<InvoiceHistoryScreen> {
       final List<String> maHds =
           list.map((e) => e.maHoaDon).where((s) => s.isNotEmpty).toList();
       final Map<String, List<Map<String, dynamic>>> ptMap = {};
-      final List<String> redundantPtIds = [];
       try {
         if (maHds.isNotEmpty) {
           final ptRows = await db
@@ -168,113 +167,9 @@ class _InvoiceHistoryScreenState extends State<InvoiceHistoryScreen> {
             }
           }
 
-          // Ràng buộc nghiệp vụ thanh toán và lọc chuẩn hóa theo từng hóa đơn
-          for (final hd in list) {
-            final maHd = hd.maHoaDon;
-            final rawList = rawMap[maHd] ?? [];
-
-            // 1. Nếu hóa đơn có trạng thái "Chưa thanh toán" hoặc không có phiếu thu nào
-            if (hd.trangThai.toLowerCase().contains('chưa') || rawList.isEmpty) {
-              ptMap[maHd] = [];
-              continue;
-            }
-
-            // 2. Xác định tổng tiền chuẩn của hóa đơn từ hoa_don
-            num tongTienHd = hd.tongTien;
-            if (tongTienHd <= 0) {
-              final dList = details[maHd] ?? [];
-              if (dList.isNotEmpty) {
-                tongTienHd = dList.fold<num>(
-                  0,
-                  (sum, item) =>
-                      sum +
-                      (num.tryParse(item['thanh_tien']?.toString() ?? '0') ?? 0),
-                );
-              } else {
-                tongTienHd = hd.tongTienGoc;
-              }
-            }
-            if (tongTienHd <= 0) tongTienHd = hd.tongTienGoc > 0 ? hd.tongTienGoc : 0;
-
-            // 3. Phân loại các giao dịch hợp lệ (> 0đ)
-            final validRaw = rawList.where((pt) {
-              final amt =
-                  num.tryParse(pt['so_tien_thu']?.toString() ?? '0') ?? 0;
-              return amt > 0;
-            }).toList();
-
-            final List<Map<String, dynamic>> validReceipts = [];
-
-            // Kiểm tra các giao dịch theo từng đợt (< tongTienHd, ví dụ: 2.100.000đ)
-            final dotReceipts = validRaw.where((pt) {
-              final amt =
-                  num.tryParse(pt['so_tien_thu']?.toString() ?? '0') ?? 0;
-              return amt < tongTienHd;
-            }).toList();
-
-            final num sumDots = dotReceipts.fold<num>(
-              0,
-              (sum, pt) =>
-                  sum + (num.tryParse(pt['so_tien_thu']?.toString() ?? '0') ?? 0),
-            );
-
-            if (dotReceipts.length >= 2 && sumDots >= tongTienHd - 1000) {
-              // Hóa đơn đã hoàn thành qua 2 đợt thanh toán (ví dụ: 2.100.000đ + 2.100.000đ = 4.200.000đ)
-              // Chỉ giữ lại đúng 2 đợt hợp lệ đủ 100% hóa đơn, TUYỆT ĐỐI KHÔNG nhận thêm Đợt 3
-              num currentSum = 0;
-              for (final pt in dotReceipts) {
-                final amt =
-                    num.tryParse(pt['so_tien_thu']?.toString() ?? '0') ?? 0;
-                if (validReceipts.length < 2 &&
-                    currentSum + amt <= tongTienHd + 1000) {
-                  validReceipts.add(pt);
-                  currentSum += amt;
-                } else {
-                  final ptId = pt['ma_phieu_thu']?.toString() ?? '';
-                  if (ptId.isNotEmpty) redundantPtIds.add(ptId);
-                }
-              }
-              // Mọi bản ghi thừa khác (như giao dịch toàn phần 4.200.000đ chèn ngày 08/11) được gom để xóa
-              for (final pt in validRaw) {
-                if (!validReceipts.contains(pt)) {
-                  final ptId = pt['ma_phieu_thu']?.toString() ?? '';
-                  if (ptId.isNotEmpty && !redundantPtIds.contains(ptId)) {
-                    redundantPtIds.add(ptId);
-                  }
-                }
-              }
-            } else {
-              // Thanh toán 1 lần duy nhất (1 đợt) hoặc các đợt tích lũy không vượt quá tongTienHd
-              num currentSum = 0;
-              for (final pt in validRaw) {
-                final amt =
-                    num.tryParse(pt['so_tien_thu']?.toString() ?? '0') ?? 0;
-                if (currentSum + amt <= tongTienHd + 1000) {
-                  validReceipts.add(pt);
-                  currentSum += amt;
-                } else {
-                  final ptId = pt['ma_phieu_thu']?.toString() ?? '';
-                  if (ptId.isNotEmpty && !redundantPtIds.contains(ptId)) {
-                    redundantPtIds.add(ptId);
-                  }
-                }
-              }
-            }
-
-            ptMap[maHd] = validReceipts;
-          }
-
-          // Dọn sạch các bản ghi dư thừa / xung đột khỏi Supabase
-          if (redundantPtIds.isNotEmpty) {
-            for (final rId in redundantPtIds) {
-              try {
-                await db.from('phieu_thu').delete().eq('ma_phieu_thu', rId);
-                debugPrint('[PHIEU_THU] Đã dọn bản ghi dư thừa khỏi Supabase: $rId');
-              } catch (eDel) {
-                debugPrint('[PHIEU_THU] Lỗi dọn bản ghi $rId: $eDel');
-              }
-            }
-          }
+          // History is read-only: retain every receipt, including pending/cancelled ones.
+          // The number of receipts does not identify duplicate bank transactions.
+          ptMap.addAll(rawMap);
         }
       } catch (ePt) {
         debugPrint('Lỗi tải phieu_thu: $ePt');
@@ -392,11 +287,11 @@ class _InvoiceHistoryScreenState extends State<InvoiceHistoryScreen> {
   }
 
   int get _paidCount => _hoaDonsInSelectedYear
-      .where((h) => h.trangThai == 'Đã thanh toán')
+      .where(_invoicePaid)
       .length;
 
   int get _unpaidCount => _hoaDonsInSelectedYear
-      .where((h) => h.trangThai != 'Đã thanh toán' && h.trangThai != 'Chờ gửi')
+      .where((h) => !_invoicePaid(h) && h.trangThai != 'Chờ gửi')
       .length;
 
   // Danh sách chỉ số điện nước thuộc đúng năm đang chọn
@@ -448,12 +343,12 @@ class _InvoiceHistoryScreenState extends State<InvoiceHistoryScreen> {
       // Tab 'Chưa thanh toán': chỉ hiện hóa đơn đã được gửi (không tính 'Chờ gửi')
       return inYear
           .where(
-            (h) => h.trangThai != 'Đã thanh toán' && h.trangThai != 'Chờ gửi',
+            (h) => !_invoicePaid(h) && h.trangThai != 'Chờ gửi',
           )
           .toList();
     }
     if (_selectedFilterIndex == 2) {
-      return inYear.where((h) => h.trangThai == 'Đã thanh toán').toList();
+      return inYear.where(_invoicePaid).toList();
     }
     return inYear;
   }
@@ -1288,46 +1183,45 @@ class _InvoiceHistoryScreenState extends State<InvoiceHistoryScreen> {
     );
   }
 
+  bool _isConfirmedReceipt(Map<String, dynamic> receipt) =>
+      const {'Đã xác nhận', 'Đã khớp lệnh', 'Đã thanh toán'}
+          .contains(receipt['trang_thai']?.toString());
+
+  num _receiptAmount(Map<String, dynamic> receipt) {
+    final value = num.tryParse(receipt['so_tien_thu']?.toString() ?? '');
+    return value != null && value.isFinite && value > 0 ? value : 0;
+  }
+
+  num _invoiceTotal(HoaDonModel hd) {
+    if (hd.tongTien > 0) return hd.tongTien;
+    final details = _chiTietMap[hd.maHoaDon] ?? [];
+    final total = details.fold<num>(0, (sum, item) =>
+        sum + (num.tryParse(item['thanh_tien']?.toString() ?? '0') ?? 0));
+    return total > 0 ? total : hd.tongTienGoc;
+  }
+
+  num _confirmedTotal(HoaDonModel hd) => (_phieuThuMap[hd.maHoaDon] ?? [])
+      .where(_isConfirmedReceipt)
+      .fold<num>(0, (sum, receipt) => sum + _receiptAmount(receipt));
+
+  bool _invoicePaid(HoaDonModel hd) => hd.trangThai == 'Đã thanh toán' ||
+      (_invoiceTotal(hd) > 0 && _confirmedTotal(hd) >= _invoiceTotal(hd));
+
   Widget _buildInvoiceCard(HoaDonModel hd) {
     final details = _chiTietMap[hd.maHoaDon] ?? [];
     final receipts = _phieuThuMap[hd.maHoaDon] ?? [];
-    final int soDotThucTe = receipts.length;
     final bool hasReceipts = receipts.isNotEmpty;
-
-    // Hóa đơn chỉ coi là đã thanh toán khi không phải "Chưa thanh toán" và có phiếu thu hoặc DB đã cập nhật
-    final bool isUnpaidStatus = hd.trangThai.toLowerCase().contains('chưa');
-    final bool isPaid = !isUnpaidStatus &&
-        ((hd.trangThai == 'Đã thanh toán') || hasReceipts);
-
-    num billTotal = hd.tongTien;
-    if (billTotal <= 0) {
-      if (details.isNotEmpty) {
-        billTotal = details.fold<num>(
-          0,
-          (sum, item) =>
-              sum + (num.tryParse(item['thanh_tien']?.toString() ?? '0') ?? 0),
-        );
-      } else {
-        billTotal = hd.tongTienGoc;
-      }
-    }
-    if (billTotal <= 0) billTotal = hd.tongTienGoc > 0 ? hd.tongTienGoc : 0;
-
-    // Tính tổng tiền thực tế đã thu từ các phiếu thu trong database
-    // TUYỆT ĐỐI KHÔNG vượt quá tổng tiền của hóa đơn
-    num totalPaidFromReceipts = receipts.fold<num>(
-      0,
-      (sum, r) =>
-          sum + (num.tryParse(r['so_tien_thu']?.toString() ?? '0') ?? 0),
-    );
-    if (totalPaidFromReceipts > billTotal) {
-      totalPaidFromReceipts = billTotal;
-    }
+    final billTotal = _invoiceTotal(hd);
+    final totalPaidFromReceipts = _confirmedTotal(hd);
+    final isPaid = _invoicePaid(hd);
+    final remaining = (billTotal - totalPaidFromReceipts).clamp(0, double.infinity);
+    final hasPendingReceipts = receipts.any((r) =>
+        ['Chờ xác nhận', 'Chờ duyệt'].contains(r['trang_thai']?.toString()));
 
     // Tiêu đề phụ dưới mã hóa đơn: Gọn gàng, tránh rớt dòng
     String headerSubtitle;
-    if (soDotThucTe > 1) {
-      headerSubtitle = 'Mã HĐ: #${hd.maHoaDon} • $soDotThucTe đợt';
+    if (hasReceipts) {
+      headerSubtitle = 'Mã HĐ: #${hd.maHoaDon} • ${receipts.length} phiếu thu';
     } else {
       headerSubtitle = 'Mã HĐ: #${hd.maHoaDon}';
     }
@@ -1339,20 +1233,15 @@ class _InvoiceHistoryScreenState extends State<InvoiceHistoryScreen> {
     Color badgeBorder;
     IconData badgeIcon;
 
-    if (soDotThucTe > 1) {
-      badgeText = 'Đã thu $soDotThucTe đợt';
-      badgeColor = const Color(0xFF15803D);
-      badgeBg = const Color(0xFFDCFCE7);
-      badgeBorder = const Color(0xFF86EFAC);
-      badgeIcon = Icons.check_circle_rounded;
-    } else if (soDotThucTe == 1 || isPaid) {
+    if (isPaid) {
       badgeText = 'Đã thanh toán';
       badgeColor = const Color(0xFF15803D);
       badgeBg = const Color(0xFFDCFCE7);
       badgeBorder = const Color(0xFF86EFAC);
       badgeIcon = Icons.check_circle_rounded;
     } else {
-      badgeText = 'Chưa thanh toán';
+      badgeText = totalPaidFromReceipts > 0 ? 'Thanh toán một phần'
+          : hasPendingReceipts ? 'Chờ xác nhận' : 'Chưa thanh toán';
       badgeColor = const Color(0xFFD97706);
       badgeBg = const Color(0xFFFEF3C7);
       badgeBorder = const Color(0xFFFDE68A);
@@ -1581,9 +1470,7 @@ class _InvoiceHistoryScreenState extends State<InvoiceHistoryScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            soDotThucTe > 1
-                                ? 'Tổng tiền đã thu ($soDotThucTe đợt):'
-                                : 'Tổng tiền hóa đơn:',
+                            'Tổng tiền hóa đơn:',
                             style: const TextStyle(
                               fontSize: 11.5,
                               color: Color(0xFF64748B),
@@ -1607,9 +1494,7 @@ class _InvoiceHistoryScreenState extends State<InvoiceHistoryScreen> {
                       const Spacer(),
                       Text(
                         FormatUtils.currency(
-                          (hasReceipts && totalPaidFromReceipts > 0)
-                              ? totalPaidFromReceipts
-                              : billTotal,
+                          billTotal,
                         ),
                         style: const TextStyle(
                           fontSize: 19,
@@ -1621,6 +1506,15 @@ class _InvoiceHistoryScreenState extends State<InvoiceHistoryScreen> {
                   ),
                 ),
                 const SizedBox(height: 12),
+
+                if (hasReceipts) ...[
+                  _buildLineItemRow('Đã xác nhận thu', totalPaidFromReceipts),
+                  if (totalPaidFromReceipts < billTotal)
+                    _buildLineItemRow('Còn phải thanh toán', remaining),
+                  if (totalPaidFromReceipts > billTotal)
+                    _buildLineItemRow('Thu vượt hóa đơn', totalPaidFromReceipts - billTotal),
+                  const SizedBox(height: 8),
+                ],
 
                 // Chi tiết các khoản thu
                 if (details.isNotEmpty) ...[
@@ -1644,7 +1538,7 @@ class _InvoiceHistoryScreenState extends State<InvoiceHistoryScreen> {
                   if (hd.noCu > 0) _buildLineItemRow('Nợ kỳ trước', hd.noCu),
                 ],
 
-                if (!isPaid) ...[
+                if (!isPaid && !hasPendingReceipts) ...[
                   const SizedBox(height: 14),
                   SizedBox(
                     width: double.infinity,
@@ -1654,7 +1548,8 @@ class _InvoiceHistoryScreenState extends State<InvoiceHistoryScreen> {
                           context,
                           MaterialPageRoute(
                             builder: (_) => PaymentScreen(
-                              hoaDon: hd,
+                              hoaDon: totalPaidFromReceipts > 0
+                                  ? hd.copyWith(tongTien: remaining, trangThai: 'Thanh toán một phần') : hd,
                               tenPhong: widget.roomName,
                             ),
                           ),
@@ -1699,11 +1594,11 @@ class _InvoiceHistoryScreenState extends State<InvoiceHistoryScreen> {
         receipt['hinh_thuc']?.toString() ?? 'Chuyển khoản MB Bank';
     final ngayThuFormatted =
         _formatTransactionDate(receipt['ngay_thu']?.toString());
-    final titleDot = totalDots > 1
-        ? 'Thanh toán đợt $dotIndex'
-        : 'Thanh toán trọn gói';
-    final tenDotStr =
-        totalDots > 1 ? 'Đợt $dotIndex / $totalDots' : 'Kỳ ${hd.thangNam}';
+    final confirmed = _isConfirmedReceipt(receipt);
+    final receiptStatus = receipt['trang_thai']?.toString() ?? 'Chưa xác định';
+    final statusLabel = receiptStatus == 'Từ chối' ? 'Đã hủy' : receiptStatus;
+    final titleDot = 'Phiếu thu #${receipt['ma_phieu_thu'] ?? dotIndex}';
+    final tenDotStr = 'Phiếu thu $dotIndex / $totalDots';
 
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
@@ -1782,15 +1677,15 @@ class _InvoiceHistoryScreenState extends State<InvoiceHistoryScreen> {
                           padding: const EdgeInsets.symmetric(
                               horizontal: 6, vertical: 1.5),
                           decoration: BoxDecoration(
-                            color: const Color(0xFFDCFCE7),
+                            color: confirmed ? const Color(0xFFDCFCE7) : const Color(0xFFF1F5F9),
                             borderRadius: BorderRadius.circular(4),
                           ),
-                          child: const Text(
-                            'Thành công',
+                          child: Text(
+                            statusLabel,
                             style: TextStyle(
                               fontSize: 9.5,
                               fontWeight: FontWeight.bold,
-                              color: Color(0xFF16A34A),
+                              color: confirmed ? const Color(0xFF16A34A) : const Color(0xFF64748B),
                             ),
                           ),
                         ),
@@ -1829,18 +1724,19 @@ class _InvoiceHistoryScreenState extends State<InvoiceHistoryScreen> {
                 ),
               ),
               const SizedBox(width: 8),
-              ElevatedButton.icon(
+              if (confirmed) ElevatedButton.icon(
                 onPressed: () {
                   Navigator.push(
                     context,
                     MaterialPageRoute(
                       builder: (_) => PaymentCompletedScreen(
                         hoaDon: hd,
+                        recordReceiptOnOpen: false,
                         tenPhong: widget.roomName,
-                        bankName: 'MB Bank (Quân Đội)',
+                        bankName: hinhThuc,
                         transactionTime: ngayThuFormatted,
                         amountPaid: amount,
-                        tenDot: 'Hóa đơn $tenDotStr',
+                        tenDot: tenDotStr,
                         transactionRef: maGD,
                       ),
                     ),
@@ -1848,9 +1744,7 @@ class _InvoiceHistoryScreenState extends State<InvoiceHistoryScreen> {
                 },
                 icon: const Icon(Icons.receipt_rounded, size: 13),
                 label: Text(
-                  totalDots > 1
-                      ? 'Xem biên lai Đợt $dotIndex'
-                      : 'Xem biên lai',
+                  'Xem biên lai',
                   style: const TextStyle(
                     fontSize: 10.5,
                     fontWeight: FontWeight.bold,

@@ -1,3 +1,4 @@
+import 'package:nhatro_kieugiang/features/tenant/ManHinhTinNhan.dart';
 import 'dart:async';
 import 'dart:convert';
 
@@ -4998,6 +4999,20 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
               ),
             ),
           ],
+        ),
+        const SizedBox(height: 12),
+
+        SizedBox(
+          width: double.infinity,
+          child: OutlinedButton.icon(
+            onPressed: () => Navigator.push(context,MaterialPageRoute(builder: (_) => const TenantMessagesScreen())),
+            icon: const Icon(Icons.chat_bubble_outline),
+            label: const Text('Tin nhắn với quản lý'),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: const Color(0xFF09638E),
+              minimumSize: const Size.fromHeight(46),
+            ),
+          ),
         ),
         const SizedBox(height: 12),
 

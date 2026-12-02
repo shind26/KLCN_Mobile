@@ -25,6 +25,7 @@ class PaymentCompletedScreen extends StatefulWidget {
   final num? amountPaid;
   final String? tenDot;
   final String? transactionRef;
+  final bool recordReceiptOnOpen;
 
   const PaymentCompletedScreen({
     super.key,
@@ -39,6 +40,7 @@ class PaymentCompletedScreen extends StatefulWidget {
     this.amountPaid,
     this.tenDot,
     this.transactionRef,
+    this.recordReceiptOnOpen = true,
   });
 
   @override
@@ -88,7 +90,7 @@ class _PaymentCompletedScreenState extends State<PaymentCompletedScreen>
     // 🔔 Phát âm thanh chuông ngân thanh toán thành công (Fintech Chime)
     WidgetsBinding.instance.addPostFrameCallback((_) {
       PaymentSoundHelper.playSuccess();
-      _ensurePhieuThuRecorded();
+      if (widget.recordReceiptOnOpen) _ensurePhieuThuRecorded();
     });
   }
 

@@ -1,3 +1,4 @@
+import 'package:nhatro_kieugiang/core/services/DichVuHoSoKhachThue.dart';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -836,6 +837,8 @@ class _ManHinhChinhSuaHoSoState extends State<ManHinhChinhSuaHoSo> {
       final noiCap = _noiCapController.text.trim();
       final nguoiLienHe = _nguoiLienHeController.text.trim();
       final user = AuthService.currentUser;
+      await ensureUniqueTenantCccd(db, _maKhach, cccd);
+
 
       final Map<String, dynamic> updateData = {
         'ho_ten_khach': hoTen,
@@ -900,41 +903,8 @@ class _ManHinhChinhSuaHoSoState extends State<ManHinhChinhSuaHoSo> {
         updateData['anh_cccd_mat_sau'] = uploadedUrlMatSau;
       }
 
-      // Xử lý chống xung đột UNIQUE CCCD (khach_thue_cccd_key)
-      final cccdVal = updateData['cccd']?.toString().trim() ?? '';
-      if (cccdVal.isNotEmpty) {
-        try {
-          final dupKt = await db
-              .from('khach_thue')
-              .select('ma_khach')
-              .eq('cccd', cccdVal)
-              .neq('ma_khach', _maKhach)
-              .maybeSingle();
-
-          if (dupKt != null && dupKt['ma_khach'] != null) {
-            final oldMaKhach = dupKt['ma_khach'].toString();
-            debugPrint(
-              'Phát hiện trùng CCCD với hồ sơ cũ $oldMaKhach, đang giải phóng CCCD cũ để cập nhật...',
-            );
-            await db
-                .from('khach_thue')
-                .update({'cccd': null})
-                .eq('ma_khach', oldMaKhach);
-          }
-        } catch (eDup) {
-          debugPrint('Lỗi kiểm tra giải phóng trùng CCCD: $eDup');
-        }
-      }
-
-      // 1. Cập nhật bảng khach_thue
-      if (_maKhach.isNotEmpty) {
-        await db.from('khach_thue').update(updateData).eq('ma_khach', _maKhach);
-      } else if (user != null && user.maTaiKhoan.isNotEmpty) {
-        await db
-            .from('khach_thue')
-            .update(updateData)
-            .eq('ma_tai_khoan', user.maTaiKhoan);
-      }
+      // Update only this profile; do not clear or reassign another customer's CCCD.
+      await saveTenantProfile(db, _maKhach, updateData);
 
       // 2. Cập nhật bảng tai_khoan nếu có
       if (user != null && user.maTaiKhoan.isNotEmpty) {
@@ -965,7 +935,7 @@ class _ManHinhChinhSuaHoSoState extends State<ManHinhChinhSuaHoSo> {
       debugPrint('Lỗi lưu hồ sơ: $e');
       if (!mounted) return;
       setState(() => _isSaving = false);
-      _baoLoi('Không thể lưu thông tin: $e');
+      _baoLoi(tenantProfileSaveMessage(e));
     }
   }
 

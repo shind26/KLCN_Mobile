@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:nhatro_kieugiang/core/utils/ThongBaoHelper.dart';
 import 'package:nhatro_kieugiang/core/utils/TienIchDinhDang.dart';
 import 'package:nhatro_kieugiang/data/models/MoHinhHopDong.dart';
+import 'package:nhatro_kieugiang/data/models/MoHinhGiaDienNuoc.dart';
 import 'package:nhatro_kieugiang/features/tenant/ManHinhChuyenPhongThanhCong.dart';
 import 'package:nhatro_kieugiang/features/tenant/ManHinhLichSuHoaDon.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -62,6 +63,7 @@ class _RoomTransferDetailScreenState extends State<RoomTransferDetailScreen> {
   // Bảng giá dịch vụ
   List<Map<String, dynamic>> _danhSachDichVu = [];
   bool _isLoadingDichVu = true;
+  GiaDienNuocHopDong _giaDienNuoc = const GiaDienNuocHopDong();
 
   // Kiểm tra xem phòng đích đã có cư dân khác giữ chỗ chờ duyệt chưa (Phương án 1)
   bool _targetRoomHasPending = false;
@@ -122,21 +124,34 @@ class _RoomTransferDetailScreenState extends State<RoomTransferDetailScreen> {
 
   /// 2. Tải danh mục dịch vụ
   Future<void> _taiDanhSachDichVu() async {
+    final db = Supabase.instance.client;
+    var rates = const GiaDienNuocHopDong();
+    List<Map<String, dynamic>> services = [];
     try {
-      final res = await Supabase.instance.client
-          .from('dich_vu')
-          .select()
-          .order('ma_dich_vu', ascending: true);
-      if (res.isNotEmpty && mounted) {
-        setState(() {
-          _danhSachDichVu = List<Map<String, dynamic>>.from(res);
-          _isLoadingDichVu = false;
-        });
+      final id = (widget.maHopDong ?? widget.hopDong?.maHopDong ?? '').trim();
+      if (id.isNotEmpty) {
+        final contract = await db
+            .from('hop_dong')
+            .select('don_gia_dien, don_gia_nuoc')
+            .eq('ma_hop_dong', id)
+            .maybeSingle();
+        rates = GiaDienNuocHopDong.fromJson(contract ?? {});
       }
-    } catch (e) {
-      debugPrint('[DICH_VU] Lỗi tải danh sách dịch vụ: $e');
-      if (mounted) setState(() => _isLoadingDichVu = false);
+    } catch (_) {
+      // Không dùng giá danh mục khi chưa tải được giá đã thỏa thuận.
     }
+    try {
+      final rows = await db.from('dich_vu').select().order('ma_dich_vu');
+      services = List<Map<String, dynamic>>.from(rows);
+    } catch (_) {
+      // Danh mục còn dùng cho các dịch vụ khác, không quyết định giá điện/nước.
+    }
+    if (mounted)
+      setState(() {
+        _giaDienNuoc = rates;
+        _danhSachDichVu = services;
+        _isLoadingDichVu = false;
+      });
   }
 
   /// 3. Kiểm tra xem có đơn chuyển phòng đang chờ duyệt không (chống gửi trùng)
@@ -165,17 +180,20 @@ class _RoomTransferDetailScreenState extends State<RoomTransferDetailScreen> {
       }
 
       // RÀNG BUỘC PHƯƠNG ÁN 1: Kiểm tra xem phòng đích đã có cư dân khác giữ chỗ chờ duyệt chưa
-      final targetCode = (widget.targetRoom['maPhong'] ??
-              widget.targetRoom['roomNumber'] ??
-              'P301')
-          .toString()
-          .trim();
+      final targetCode =
+          (widget.targetRoom['maPhong'] ??
+                  widget.targetRoom['roomNumber'] ??
+                  'P301')
+              .toString()
+              .trim();
       final pNum = targetCode.replaceAll(RegExp(r'[^0-9]'), '');
 
       final targetRes = await Supabase.instance.client
           .from('yeu_cau_chuyen_phong')
           .select('ma_yeu_cau, ma_phong_cu, ma_hop_dong_ht')
-          .or('ma_phong_moi.eq.$targetCode,ma_phong_moi.eq.P$pNum,ma_phong_moi.eq.$pNum')
+          .or(
+            'ma_phong_moi.eq.$targetCode,ma_phong_moi.eq.P$pNum,ma_phong_moi.eq.$pNum',
+          )
           .neq('ma_hop_dong_ht', activeHD)
           .inFilter('trang_thai_tien_do', [
             'Chờ duyệt',
@@ -379,7 +397,9 @@ class _RoomTransferDetailScreenState extends State<RoomTransferDetailScreen> {
         final existingPendingForRoom = await Supabase.instance.client
             .from('yeu_cau_chuyen_phong')
             .select('ma_yeu_cau, ma_phong_cu, ma_hop_dong_ht')
-            .or('ma_phong_moi.eq.$targetCode,ma_phong_moi.eq.P$pNum,ma_phong_moi.eq.$pNum')
+            .or(
+              'ma_phong_moi.eq.$targetCode,ma_phong_moi.eq.P$pNum,ma_phong_moi.eq.$pNum',
+            )
             .neq('ma_hop_dong_ht', activeHopDong)
             .inFilter('trang_thai_tien_do', [
               'Chờ duyệt',
@@ -408,7 +428,9 @@ class _RoomTransferDetailScreenState extends State<RoomTransferDetailScreen> {
           return;
         }
       } catch (errCheckTarget) {
-        debugPrint('[CHUYEN_PHONG] Lỗi kiểm tra trùng phòng đích: $errCheckTarget');
+        debugPrint(
+          '[CHUYEN_PHONG] Lỗi kiểm tra trùng phòng đích: $errCheckTarget',
+        );
       }
 
       final String reason = _reasons[_selectedReasonIndex];
@@ -1273,16 +1295,12 @@ class _RoomTransferDetailScreenState extends State<RoomTransferDetailScreen> {
   }
 
   Widget _buildDinhMucChiPhiDichVu() {
-    num giaDien = 3500;
-    num giaNuoc = 20000;
     num giaRac = 30000;
     num giaWifi = 50000;
 
     for (final dv in _danhSachDichVu) {
       final code = (dv['ma_dich_vu'] ?? '').toString().toUpperCase();
       final gia = num.tryParse(dv['don_gia']?.toString() ?? '') ?? 0;
-      if (code.contains('DIEN')) giaDien = gia;
-      if (code.contains('NUOC')) giaNuoc = gia;
       if (code.contains('RAC')) giaRac = gia;
       if (code.contains('WIFI')) giaWifi = gia;
     }
@@ -1327,14 +1345,14 @@ class _RoomTransferDetailScreenState extends State<RoomTransferDetailScreen> {
             children: [
               Expanded(
                 child: Text(
-                  '⚡ Điện: ${FormatUtils.currency(giaDien)}/kWh',
+                  '⚡ Điện: ${_giaDienNuoc.giaDien}/kWh',
                   style: const TextStyle(fontSize: 11),
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
               Expanded(
                 child: Text(
-                  '💧 Nước: ${FormatUtils.currency(giaNuoc)}/m³',
+                  '💧 Nước: ${_giaDienNuoc.giaNuoc}/m³',
                   style: const TextStyle(fontSize: 11),
                   overflow: TextOverflow.ellipsis,
                 ),
@@ -1587,7 +1605,8 @@ class _RoomTransferDetailScreenState extends State<RoomTransferDetailScreen> {
     return SizedBox(
       width: double.infinity,
       child: ElevatedButton(
-        onPressed: (_isSubmitting || hasPending || hasUnpaid || hasTargetPending)
+        onPressed:
+            (_isSubmitting || hasPending || hasUnpaid || hasTargetPending)
             ? () {
                 if (hasUnpaid) {
                   ThongBaoHelper.hienThongBao(
@@ -1644,8 +1663,8 @@ class _RoomTransferDetailScreenState extends State<RoomTransferDetailScreen> {
                     hasUnpaid
                         ? Icons.receipt_long_outlined
                         : (hasPending || hasTargetPending
-                            ? Icons.lock_outline_rounded
-                            : Icons.send_rounded),
+                              ? Icons.lock_outline_rounded
+                              : Icons.send_rounded),
                     size: 16,
                   ),
                   const SizedBox(width: 8),
@@ -1654,10 +1673,10 @@ class _RoomTransferDetailScreenState extends State<RoomTransferDetailScreen> {
                       hasUnpaid
                           ? 'Vui lòng hoàn tất hóa đơn phòng hiện tại'
                           : (hasPending
-                              ? 'Đang có đơn chờ duyệt (#${_pendingRequest!["ma_yeu_cau"]})'
-                              : (hasTargetPending
-                                  ? 'Phòng $targetName đang có người giữ chỗ'
-                                  : 'Gửi yêu cầu chuyển phòng $targetName')),
+                                ? 'Đang có đơn chờ duyệt (#${_pendingRequest!["ma_yeu_cau"]})'
+                                : (hasTargetPending
+                                      ? 'Phòng $targetName đang có người giữ chỗ'
+                                      : 'Gửi yêu cầu chuyển phòng $targetName')),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
