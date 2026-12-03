@@ -1,3 +1,4 @@
+import 'package:nhatro_kieugiang/core/utils/ThongBaoLoi.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
@@ -136,9 +137,7 @@ class MessagingService {
       if (decoded is! Map<String, dynamic>) throw const FormatException();
       if (response.statusCode < 200 || response.statusCode >= 300)
         throw ChatError(
-          decoded['error'] is String
-              ? decoded['error']
-              : 'Chưa thể thực hiện. Vui lòng thử lại.',
+          publicApiError(decoded['error'], fallback: 'Chưa thể thực hiện. Vui lòng thử lại.'),
           response.statusCode,
         );
       return decoded;

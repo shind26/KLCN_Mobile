@@ -1,3 +1,4 @@
+import 'package:nhatro_kieugiang/core/utils/ThongBaoLoi.dart';
 import 'package:nhatro_kieugiang/features/tenant/ManHinhTinNhan.dart';
 import 'dart:async';
 import 'dart:convert';
@@ -3890,6 +3891,31 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
         ),
         const SizedBox(width: 10),
 
+        // Tin nhắn nằm giữa thông báo và hồ sơ.
+        SizedBox(
+          width: 42,
+          height: 42,
+          child: IconButton(
+            tooltip: 'Tin nhắn với quản lý',
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const TenantMessagesScreen()),
+            ),
+            style: IconButton.styleFrom(
+              foregroundColor: const Color(0xFF09638E),
+              backgroundColor: const Color(0xFFEBF5FA),
+              side: BorderSide(
+                color: const Color(0xFF09638E).withValues(alpha: 0.15),
+              ),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+            icon: const Icon(Icons.chat_bubble_outline_rounded, size: 22),
+          ),
+        ),
+        const SizedBox(width: 10),
+
         // Avatar Profile Button
         GestureDetector(
           onTap: () => setState(() => _selectedTabIndex = 4),
@@ -4999,20 +5025,6 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
               ),
             ),
           ],
-        ),
-        const SizedBox(height: 12),
-
-        SizedBox(
-          width: double.infinity,
-          child: OutlinedButton.icon(
-            onPressed: () => Navigator.push(context,MaterialPageRoute(builder: (_) => const TenantMessagesScreen())),
-            icon: const Icon(Icons.chat_bubble_outline),
-            label: const Text('Tin nhắn với quản lý'),
-            style: OutlinedButton.styleFrom(
-              foregroundColor: const Color(0xFF09638E),
-              minimumSize: const Size.fromHeight(46),
-            ),
-          ),
         ),
         const SizedBox(height: 12),
 
@@ -10251,13 +10263,7 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
                       _fetchTenantData(isSilent: true);
                     }
                   } catch (err) {
-                    final errStr = err.toString();
-                    final bool isRlsError = errStr.contains('42501') ||
-                        errStr.toLowerCase().contains('row-level security') ||
-                        errStr.toLowerCase().contains('unauthorized');
-                    final thongBaoLoi = isRlsError
-                        ? 'Bảng "phuong_tien" trên Supabase đang bật Row Level Security (RLS) chưa cấp quyền xóa.\nVui lòng tắt RLS trên Supabase để thực hiện.'
-                        : 'Không thể xóa phương tiện: $err';
+                    final thongBaoLoi = userErrorMessage(err, fallback: 'Chưa thể xóa phương tiện. Vui lòng tải lại danh sách và thử lại.');
                     ThongBaoHelper.hienToast(
                       context,
                       tieuDe: 'Lỗi',
@@ -10817,7 +10823,7 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
                                           context,
                                           tieuDe: 'Lỗi',
                                           noiDung:
-                                              'Không thể xóa phương tiện: $err',
+                                              userErrorMessage(err, fallback: 'Chưa thể xóa phương tiện. Vui lòng tải lại danh sách và thử lại.'),
                                           type: ThongBaoType.thatBai,
                                         );
                                       }
@@ -10909,13 +10915,7 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
                                         setModalState(
                                           () => isSubmitting = false,
                                         );
-                                        final errStr = err.toString();
-                                        final bool isRlsError = errStr.contains('42501') ||
-                                            errStr.toLowerCase().contains('row-level security') ||
-                                            errStr.toLowerCase().contains('unauthorized');
-                                        final thongBaoLoi = isRlsError
-                                            ? 'Bảng "phuong_tien" trên Supabase đang bật Row Level Security (RLS) nên chặn quyền lưu.\n\nVui lòng tắt RLS hoặc cấp quyền Policy cho bảng "phuong_tien" trên Supabase để thực hiện.'
-                                            : 'Không thể lưu phương tiện: $err';
+                                        final thongBaoLoi = userErrorMessage(err, fallback: 'Chưa thể lưu phương tiện. Vui lòng kiểm tra thông tin và thử lại.');
                                         ThongBaoHelper.hienToast(
                                           context,
                                           tieuDe: 'Lỗi Lưu Phương Tiện',
@@ -12879,7 +12879,7 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
                             ThongBaoHelper.hienThongBao(
                               parentContext,
                               tieuDe: 'Lỗi',
-                              noiDung: 'Không thể hủy yêu cầu: $e',
+                              noiDung: userErrorMessage(e, fallback: 'Chưa thể hủy yêu cầu. Vui lòng tải lại trạng thái và thử lại.'),
                               type: ThongBaoType.thatBai,
                             );
                           }

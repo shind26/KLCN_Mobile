@@ -1,3 +1,4 @@
+import 'package:nhatro_kieugiang/core/utils/ThongBaoLoi.dart';
 import 'package:flutter/material.dart';
 import 'package:nhatro_kieugiang/core/services/DichVuThongBaoHeThong.dart';
 import 'package:nhatro_kieugiang/core/utils/TienIchDinhDang.dart';
@@ -372,7 +373,7 @@ class _ManHinhChamDutHopDongState extends State<ManHinhChamDutHopDong> {
         ThongBaoHelper.hienToast(
           context,
           tieuDe: 'Lỗi gửi yêu cầu',
-          noiDung: '$e',
+          noiDung: userErrorMessage(e, fallback: 'Chưa thể gửi yêu cầu trả phòng. Vui lòng thử lại sau.'),
           type: ThongBaoType.thatBai,
         );
       }
@@ -451,7 +452,7 @@ class _ManHinhChamDutHopDongState extends State<ManHinhChamDutHopDong> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Lỗi khi hủy yêu cầu: $e'),
+            content: Text(userErrorMessage(e, fallback: 'Chưa thể hủy yêu cầu trả phòng. Vui lòng tải lại trạng thái và thử lại.')),
             backgroundColor: Colors.red,
             behavior: SnackBarBehavior.floating,
           ),

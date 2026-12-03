@@ -64,7 +64,6 @@ class SmsService {
         final data = jsonDecode(response.body);
         final codeResult = data['CodeResult']?.toString();
         final smsId = data['SMSID']?.toString();
-        final errorMessage = data['ErrorMessage']?.toString();
 
         if (codeResult == '100') {
           // 100 là mã thành công của eSMS
@@ -77,7 +76,7 @@ class SmsService {
         } else {
           return (
             success: false,
-            message: errorMessage ?? 'Lỗi eSMS mã: $codeResult',
+            message: 'Chưa thể gửi mã xác nhận. Vui lòng thử lại sau ít phút.',
             smsId: null,
             isTestOtp: false,
           );
@@ -85,7 +84,7 @@ class SmsService {
       } else {
         return (
           success: false,
-          message: 'Lỗi máy chủ eSMS: HTTP ${response.statusCode}',
+          message: 'Chưa thể gửi mã xác nhận. Vui lòng thử lại sau ít phút.',
           smsId: null,
           isTestOtp: false,
         );

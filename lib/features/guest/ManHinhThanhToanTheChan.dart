@@ -1,3 +1,4 @@
+import 'package:nhatro_kieugiang/core/utils/ThongBaoLoi.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
@@ -566,7 +567,7 @@ class _ManHinhThanhToanTheChanState extends State<ManHinhThanhToanTheChan>
         ThongBaoHelper.hienToast(
           context,
           tieuDe: 'Lỗi xác nhận',
-          noiDung: 'Lỗi xác nhận: $e',
+          noiDung: userErrorMessage(e, fallback: 'Chưa thể xác nhận thanh toán cọc. Vui lòng kiểm tra trạng thái trước khi thử lại.'),
           type: ThongBaoType.thatBai,
         );
       }

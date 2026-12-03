@@ -1,3 +1,4 @@
+import 'package:nhatro_kieugiang/core/utils/ThongBaoLoi.dart';
 import 'package:flutter/material.dart';
 import 'package:nhatro_kieugiang/core/services/DichVuXacThuc.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -224,7 +225,7 @@ class _ManHinhDoiMatKhauLanDauState extends State<ManHinhDoiMatKhauLanDau> {
       if (mounted) {
         setState(() {
           _isLoading = false;
-          _errorMessage = 'Lỗi cập nhật mật khẩu: $e';
+          _errorMessage = userErrorMessage(e, fallback: 'Chưa thể đổi mật khẩu. Vui lòng thử lại sau.');
         });
       }
     }

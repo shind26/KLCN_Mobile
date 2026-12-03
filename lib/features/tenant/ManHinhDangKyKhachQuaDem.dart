@@ -1,3 +1,4 @@
+import 'package:nhatro_kieugiang/core/utils/ThongBaoLoi.dart';
 import 'dart:io';
 import 'dart:math' as math;
 
@@ -554,7 +555,7 @@ class _ManHinhDangKyKhachQuaDemState extends State<ManHinhDangKyKhachQuaDem>
         ThongBaoHelper.hienToast(
           context,
           tieuDe: 'Lỗi lưu thông tin',
-          noiDung: 'Lỗi lưu Supabase: $e',
+          noiDung: userErrorMessage(e, fallback: 'Chưa thể gửi đăng ký lưu trú. Vui lòng thử lại sau.'),
           type: ThongBaoType.thatBai,
         );
       }
@@ -1759,7 +1760,7 @@ class _ManHinhDangKyKhachQuaDemState extends State<ManHinhDangKyKhachQuaDem>
                               ThongBaoHelper.hienToast(
                                 context,
                                 tieuDe: 'Lỗi gửi hồ sơ',
-                                noiDung: 'Lỗi gửi hồ sơ: $e',
+                                noiDung: userErrorMessage(e, fallback: 'Chưa thể gửi hồ sơ lưu trú. Vui lòng thử lại sau.'),
                                 type: ThongBaoType.thatBai,
                               );
                             }

@@ -1,3 +1,4 @@
+import 'package:nhatro_kieugiang/core/utils/ThongBaoLoi.dart';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:nhatro_kieugiang/data/models/MoHinhPhong.dart';
@@ -340,7 +341,7 @@ class _BookingHistoryScreenState extends State<BookingHistoryScreen> {
         ThongBaoHelper.hienToast(
           context,
           tieuDe: 'Lỗi hủy lịch hẹn',
-          noiDung: 'Lỗi khi hủy lịch hẹn: $e',
+          noiDung: userErrorMessage(e, fallback: 'Chưa thể hủy lịch hẹn. Vui lòng tải lại trạng thái và thử lại.'),
           type: ThongBaoType.thatBai,
         );
       }
@@ -1138,7 +1139,7 @@ class _BookingHistoryScreenState extends State<BookingHistoryScreen> {
       }
     } catch (e) {
       if (mounted) {
-        final err = e.toString().replaceAll('Exception: ', '').trim();
+        final err = userErrorMessage(e, fallback: 'Chưa thể tiếp tục đặt cọc. Vui lòng tải lại trạng thái và thử lại.');
         ThongBaoHelper.hienToast(
           context,
           tieuDe: 'Thông báo',

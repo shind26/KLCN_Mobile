@@ -1,3 +1,4 @@
+import 'package:nhatro_kieugiang/core/utils/ThongBaoLoi.dart';
 import 'dart:convert';
 import 'dart:io';
 
@@ -587,7 +588,7 @@ class ManHinhBaoSuCoThanhCong extends StatelessWidget {
           ThongBaoHelper.hienThongBao(
             context,
             tieuDe: 'Không Thể Xóa',
-            noiDung: 'Lỗi khi xóa sự cố: $err',
+            noiDung: userErrorMessage(err, fallback: 'Chưa thể xóa sự cố. Vui lòng tải lại danh sách và thử lại.'),
             type: ThongBaoType.thatBai,
           );
         }

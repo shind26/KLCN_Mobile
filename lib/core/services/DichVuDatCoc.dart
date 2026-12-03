@@ -1,3 +1,4 @@
+import 'package:nhatro_kieugiang/core/utils/ThongBaoLoi.dart';
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:nhatro_kieugiang/data/models/MoHinhGiuCho.dart';
@@ -288,13 +289,13 @@ class DepositService {
     // 1. Kiểm tra ràng buộc ngày
     final dateCheck = validateExpectedDate(ngayDuKienO);
     if (!dateCheck.isValid) {
-      throw Exception(dateCheck.error);
+      throw UserMessageException(dateCheck.error ?? 'Vui lòng kiểm tra lại ngày nhận phòng.');
     }
 
     // 2. RÀNG BUỘC: Nếu số điện thoại đã có tài khoản trên hệ thống thì không cho giữ chỗ
     final hasAcc = await hasExistingAccount(soDt);
     if (hasAcc) {
-      throw Exception(
+      throw UserMessageException(
         'Số điện thoại $soDt đã có tài khoản trên hệ thống. Theo quy định, số điện thoại đã đăng ký tài khoản không thể đặt giữ chỗ. Vui lòng sử dụng số điện thoại khác bạn nhé!',
       );
     }
@@ -392,7 +393,7 @@ class DepositService {
         final cleanRoom = displayName.toLowerCase().startsWith('phòng')
             ? displayName
             : 'Phòng $displayName';
-        throw Exception(
+        throw UserMessageException(
           '$cleanRoom hiện đang có cư dân thuê (hợp đồng có hiệu lực). Vui lòng chọn phòng khác bạn nhé!',
         );
       }
@@ -413,7 +414,7 @@ class DepositService {
             : 'Phòng $displayName';
 
         if (st == 'Đã thanh toán' || st == 'DangGiu' || st == 'DaDatCoc') {
-          throw Exception(
+          throw UserMessageException(
             '$cleanRoom hiện đã có khách đặt cọc giữ chỗ. Vui lòng chọn phòng khác bạn nhé!',
           );
         }
@@ -468,7 +469,7 @@ class DepositService {
             }
           } else {
             // Là của khách khác đang trong 15 phút
-            throw Exception(
+            throw UserMessageException(
               '$cleanRoom hiện đang có khách khác giữ chỗ thế chân (đang đếm ngược 15 phút). Vui lòng chọn phòng khác bạn nhé!',
             );
           }
@@ -483,7 +484,7 @@ class DepositService {
           .maybeSingle();
 
       if (phongRow == null) {
-        throw Exception('Không tìm thấy thông tin phòng ${room.maPhong}!');
+        throw UserMessageException('Không tìm thấy thông tin phòng ${room.maPhong}!');
       }
 
       final currentStatus = phongRow['trang_thai']?.toString().trim() ?? '';
@@ -497,7 +498,7 @@ class DepositService {
         // Nếu phòng là 'đã cọc' nhưng không có cọc thật nào của người khác
         // thì đây chỉ là tàn dư của phiên ChoThanhToan cũ, cho phép ghi đè tiếp tục
         if (statusLower == 'đang thuê') {
-          throw Exception(
+          throw UserMessageException(
             '$cleanRoom hiện đã có cư dân đang thuê. Vui lòng chọn phòng khác bạn nhé!',
           );
         }

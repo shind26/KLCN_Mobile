@@ -274,19 +274,9 @@ class _MeterReadingScreenState extends State<MeterReadingScreen>
           final chiSoList = await db
               .from('chi_so_dien_nuoc')
               .select()
-              .or(
-                'ma_hop_dong.eq.$cleanHd,ma_ky.ilike.%$cleanHd%,ma_ky.ilike.%$hdPart%',
-              );
+              .eq('ma_hop_dong', cleanHd);
           list = List<Map<String, dynamic>>.from(chiSoList as List);
         } catch (_) {}
-
-        // Fallback: Tải toàn bộ danh sách chi_so_dien_nuoc nếu chưa có kết quả
-        if (list.isEmpty) {
-          try {
-            final allRows = await db.from('chi_so_dien_nuoc').select();
-            list = List<Map<String, dynamic>>.from(allRows as List);
-          } catch (_) {}
-        }
 
         // Sắp xếp các kỳ theo thứ tự tháng/năm mới nhất lên đầu
         int parseThangNam(String? tn) {
@@ -306,6 +296,7 @@ class _MeterReadingScreenState extends State<MeterReadingScreen>
         // Kiểm tra xem kỳ tháng này đã gửi đơn chưa (chỉ cho gửi 1 đơn/tháng)
         Map<String, dynamic>? recordKyNay;
         for (final item in list) {
+          if (item['ma_hop_dong']?.toString() != cleanHd) continue;
           final maKyItem = item['ma_ky']?.toString() ?? '';
           final thangNamItem = item['thang_nam']?.toString() ?? '';
           final ngayGhiNhanStr = item['ngay_ghi_nhan']?.toString() ?? '';
@@ -374,6 +365,9 @@ class _MeterReadingScreenState extends State<MeterReadingScreen>
           // Tìm bản ghi của kỳ tháng trước gần nhất của CHÍNH PHÒNG HIỆN TẠI
           Map<String, dynamic>? prevKy;
           for (final item in list) {
+            if (item['ma_hop_dong']?.toString() != cleanHd ||
+                item['trang_thai_duyet'] != 'Đã duyệt')
+              continue;
             final tn = item['thang_nam']?.toString() ?? '';
             final maKyItem = item['ma_ky']?.toString() ?? '';
 
@@ -386,15 +380,12 @@ class _MeterReadingScreenState extends State<MeterReadingScreen>
               }
             }
 
-            if (tn != thangNam) {
+            if (parseThangNam(tn) > 0 &&
+                parseThangNam(tn) < parseThangNam(thangNam)) {
               prevKy = item;
               break;
             }
           }
-          if (ngayChuyenPhong == null) {
-            prevKy ??= list.isNotEmpty ? list.first : null;
-          }
-
           double prevDien = 0.0;
           double prevNuoc = 0.0;
           if (prevKy != null) {
@@ -409,40 +400,10 @@ class _MeterReadingScreenState extends State<MeterReadingScreen>
                 0.0;
           }
 
-          // Ưu tiên số mới của kỳ liền trước từ bảng chi_so_dien_nuoc (thuộc phòng này)
-          if (prevDien > 0) {
-            _chiSoDienTruoc = prevDien;
-          } else {
-            _chiSoDienTruoc = (phongChiSoDien != null && phongChiSoDien > 0)
-                ? phongChiSoDien
-                : 0.0;
-          }
-
-          if (prevNuoc > 0) {
-            _chiSoNuocTruoc = prevNuoc;
-          } else {
-            _chiSoNuocTruoc = (phongChiSoNuoc != null && phongChiSoNuoc > 0)
-                ? phongChiSoNuoc
-                : 0.0;
-          }
-
-          // Chỉ đồng bộ lại vào bảng phong nếu có dữ liệu từ prevKy hợp lệ của phòng này
-          if (prevKy != null && (_chiSoDienTruoc > 0 || _chiSoNuocTruoc > 0)) {
-            final cleanMaPhong = widget.maPhong.trim();
-            final pNum = cleanMaPhong.replaceAll(RegExp(r'[^0-9]'), '');
-            try {
-              await db
-                  .from('phong')
-                  .update({
-                    if (_chiSoDienTruoc > 0) 'chi_so_dien': _chiSoDienTruoc,
-                    if (_chiSoNuocTruoc > 0) 'chi_so_nuoc': _chiSoNuocTruoc,
-                    'ngay_cap_nhat_chi_so': DateTime.now().toIso8601String(),
-                  })
-                  .or(
-                    'ma_phong.eq.$cleanMaPhong,ma_phong.eq.P$pNum,ma_phong.eq.$pNum',
-                  );
-            } catch (_) {}
-          }
+          // Chỉ số chính thức do quản trị duyệt và cập nhật vào phòng.
+          // Khi phòng chưa có số, chỉ dùng kỳ trước đã được duyệt làm dự phòng.
+          _chiSoDienTruoc = phongChiSoDien ?? prevDien;
+          _chiSoNuocTruoc = phongChiSoNuoc ?? prevNuoc;
         }
       } catch (e) {
         debugPrint('Lỗi tải bảng chi_so_dien_nuoc: $e');
@@ -681,9 +642,8 @@ class _MeterReadingScreenState extends State<MeterReadingScreen>
       final nam = now.year.toString();
       final thangNam = '$thang/$nam';
 
-      final cleanHd =
-          (widget.maHopDong.trim().isEmpty ? 'HD001' : widget.maHopDong)
-              .replaceAll(' ', '');
+      final cleanHd = widget.maHopDong.trim().replaceAll(' ', '');
+      if (cleanHd.isEmpty) throw StateError('Thiếu mã hợp đồng');
       final cleanPhong = widget.maPhong.replaceAll(RegExp(r'[^a-zA-Z0-9]'), '');
       final pPart = cleanPhong.length > 5
           ? cleanPhong.substring(cleanPhong.length - 5)
@@ -701,7 +661,8 @@ class _MeterReadingScreenState extends State<MeterReadingScreen>
 
       if (_bytesDien != null) {
         try {
-          final pathDien = 'meters/${maKy}_dien.jpg';
+          final pathDien =
+              'meters/${maKy}_${now.microsecondsSinceEpoch}_dien.jpg';
           await db.storage
               .from('contracts')
               .uploadBinary(
@@ -709,7 +670,7 @@ class _MeterReadingScreenState extends State<MeterReadingScreen>
                 _bytesDien!,
                 fileOptions: const FileOptions(
                   contentType: 'image/jpeg',
-                  upsert: true,
+                  upsert: false,
                 ),
               );
           urlAnhDien = db.storage.from('contracts').getPublicUrl(pathDien);
@@ -726,7 +687,8 @@ class _MeterReadingScreenState extends State<MeterReadingScreen>
 
       if (_bytesNuoc != null) {
         try {
-          final pathNuoc = 'meters/${maKy}_nuoc.jpg';
+          final pathNuoc =
+              'meters/${maKy}_${now.microsecondsSinceEpoch}_nuoc.jpg';
           await db.storage
               .from('contracts')
               .uploadBinary(
@@ -734,7 +696,7 @@ class _MeterReadingScreenState extends State<MeterReadingScreen>
                 _bytesNuoc!,
                 fileOptions: const FileOptions(
                   contentType: 'image/jpeg',
-                  upsert: true,
+                  upsert: false,
                 ),
               );
           urlAnhNuoc = db.storage.from('contracts').getPublicUrl(pathNuoc);
@@ -764,39 +726,8 @@ class _MeterReadingScreenState extends State<MeterReadingScreen>
         if (urlAnhNuoc != null) 'anh_nuoc': urlAnhNuoc,
       };
 
-      await db.from('chi_so_dien_nuoc').upsert(upsertData);
-
-      // CẬP NHẬT 3 CỘT Ở BẢNG 'phong': chi_so_dien, chi_so_nuoc, ngay_cap_nhat_chi_so
-      try {
-        final cleanMaPhong = widget.maPhong.trim();
-        final nowIso = now.toIso8601String();
-        final phongUpdateData = {
-          'chi_so_dien': _dienMoi,
-          'chi_so_nuoc': _nuocMoi,
-          'ngay_cap_nhat_chi_so': nowIso,
-        };
-
-        final updated = await db
-            .from('phong')
-            .update(phongUpdateData)
-            .eq('ma_phong', cleanMaPhong)
-            .select();
-
-        if ((updated as List).isEmpty) {
-          final pNum = cleanMaPhong.replaceAll(RegExp(r'[^0-9]'), '');
-          if (pNum.isNotEmpty) {
-            await db
-                .from('phong')
-                .update(phongUpdateData)
-                .or('ma_phong.eq.P$pNum,ma_phong.eq.$pNum');
-          }
-        }
-        debugPrint(
-          '[METER] Đã cập nhật 3 cột chi_so_dien=$_dienMoi, chi_so_nuoc=$_nuocMoi, ngay_cap_nhat_chi_so=$nowIso vào bảng phong!',
-        );
-      } catch (errPhong) {
-        debugPrint('Lỗi cập nhật 3 cột vào bảng phong: $errPhong');
-      }
+      // Chỉ tạo đề nghị chờ duyệt, không ghi đè bản ghi đã có.
+      await db.from('chi_so_dien_nuoc').insert(upsertData);
 
       // Cập nhật trạng thái đã nộp đơn kỳ này để khóa màn hình lập tức
       _daGuiDonKyNay = Map<String, dynamic>.from(upsertData);
@@ -819,7 +750,9 @@ class _MeterReadingScreenState extends State<MeterReadingScreen>
         ThongBaoHelper.hienToast(
           context,
           tieuDe: 'Lỗi gửi chỉ số',
-          noiDung: 'Lỗi gửi chỉ số điện nước: $e',
+          noiDung: e is PostgrestException && e.code == '23505'
+              ? 'Kỳ này đã có chỉ số. Vui lòng tải lại để xem trạng thái duyệt.'
+              : 'Chưa thể gửi chỉ số. Vui lòng thử lại sau.',
           type: ThongBaoType.thatBai,
         );
       }
@@ -1366,9 +1299,7 @@ class _MeterReadingScreenState extends State<MeterReadingScreen>
           Container(
             padding: const EdgeInsets.all(9),
             decoration: BoxDecoration(
-              color: isSent
-                  ? const Color(0xFFE0F2FE)
-                  : const Color(0xFFDCFCE7),
+              color: isSent ? const Color(0xFFE0F2FE) : const Color(0xFFDCFCE7),
               shape: BoxShape.circle,
             ),
             child: Icon(statusIcon, size: 18, color: accentColor),

@@ -1,3 +1,4 @@
+import 'package:nhatro_kieugiang/core/utils/ThongBaoLoi.dart';
 import 'package:nhatro_kieugiang/core/services/DichVuHoSoKhachThue.dart';
 import 'dart:convert';
 import 'package:flutter/material.dart';
@@ -635,13 +636,7 @@ class _ManHinhChinhSuaHoSoState extends State<ManHinhChinhSuaHoSo> {
                                         setModalState(
                                           () => isSubmitting = false,
                                         );
-                                        final errStr = err.toString();
-                                        final bool isRlsError = errStr.contains('42501') ||
-                                            errStr.toLowerCase().contains('row-level security') ||
-                                            errStr.toLowerCase().contains('unauthorized');
-                                        final thongBaoLoi = isRlsError
-                                            ? 'Bảng "phuong_tien" trên Supabase đang bật Row Level Security (RLS) chưa cấp quyền xóa.\nVui lòng tắt RLS trên Supabase để thực hiện.'
-                                            : 'Không thể xóa phương tiện: $err';
+                                        final thongBaoLoi = userErrorMessage(err, fallback: 'Chưa thể xóa phương tiện. Vui lòng tải lại danh sách và thử lại.');
                                         ThongBaoHelper.hienToast(
                                           context,
                                           tieuDe: 'Lỗi',
@@ -728,13 +723,7 @@ class _ManHinhChinhSuaHoSoState extends State<ManHinhChinhSuaHoSo> {
                                         setModalState(
                                           () => isSubmitting = false,
                                         );
-                                        final errStr = err.toString();
-                                        final bool isRlsError = errStr.contains('42501') ||
-                                            errStr.toLowerCase().contains('row-level security') ||
-                                            errStr.toLowerCase().contains('unauthorized');
-                                        final thongBaoLoi = isRlsError
-                                            ? 'Bảng "phuong_tien" trên Supabase đang bật Row Level Security (RLS) nên chặn quyền lưu.\n\nVui lòng tắt RLS hoặc cấp quyền Policy cho bảng "phuong_tien" trên Supabase để thực hiện.'
-                                            : 'Không thể lưu phương tiện: $err';
+                                        final thongBaoLoi = userErrorMessage(err, fallback: 'Chưa thể lưu phương tiện. Vui lòng kiểm tra thông tin và thử lại.');
                                         ThongBaoHelper.hienToast(
                                           context,
                                           tieuDe: 'Lỗi Lưu Phương Tiện',

@@ -71,7 +71,7 @@ class _ManHinhVnPayWebViewState extends State<ManHinhVnPayWebView> {
             debugPrint('>>> Lỗi WebView: ${error.description}');
             if (mounted && _isLoading) {
               setState(() {
-                _errorMsg = error.description;
+                _errorMsg = 'Chưa thể mở trang thanh toán. Vui lòng kiểm tra mạng và thử lại.';
                 _isLoading = false;
               });
             }
@@ -237,7 +237,7 @@ class _ManHinhVnPayWebViewState extends State<ManHinhVnPayWebView> {
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      'Không thể tải trang: $_errorMsg',
+                      _errorMsg!,
                       textAlign: TextAlign.center,
                       style: const TextStyle(color: Colors.red),
                     ),

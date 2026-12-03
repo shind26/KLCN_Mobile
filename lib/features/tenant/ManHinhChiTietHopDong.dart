@@ -1,3 +1,4 @@
+import 'package:nhatro_kieugiang/core/utils/ThongBaoLoi.dart';
 import 'dart:convert';
 import 'package:nhatro_kieugiang/core/services/DichVuHopDong.dart';
 
@@ -739,12 +740,12 @@ class _ContractDetailScreenState extends State<_TenantContractDetails> {
         _showSignatureSuccessDialog();
       }
     } catch (e) {
-      debugPrint('Lỗi lưu chữ ký: $e');
+      debugPrint(userErrorMessage(e, fallback: 'Chưa thể lưu chữ ký. Vui lòng thử lại sau.'));
       if (mounted) {
         ThongBaoHelper.hienToast(
           context,
           tieuDe: 'Lỗi lưu chữ ký',
-          noiDung: 'Lỗi lưu chữ ký: $e',
+          noiDung: userErrorMessage(e, fallback: 'Chưa thể lưu chữ ký. Vui lòng thử lại sau.'),
           type: ThongBaoType.thatBai,
         );
       }
@@ -932,7 +933,7 @@ class _ContractDetailScreenState extends State<_TenantContractDetails> {
                               SizedBox(width: 6),
                               Expanded(
                                 child: Text(
-                                  'Chữ ký đã được lưu trữ bảo mật trực tiếp vào hệ thống cơ sở dữ liệu.',
+                                  'Chữ ký của bạn đã được lưu.',
                                   style: TextStyle(
                                     fontSize: 11,
                                     color: Color(0xFF64748B),
@@ -1568,7 +1569,7 @@ class _ContractDetailScreenState extends State<_TenantContractDetails> {
         ThongBaoHelper.hienToast(
           context,
           tieuDe: 'Lỗi xuất file',
-          noiDung: 'Lỗi xuất file PDF hợp đồng: $e',
+          noiDung: userErrorMessage(e, fallback: 'Chưa thể tạo PDF hợp đồng. Vui lòng thử lại sau.'),
           type: ThongBaoType.thatBai,
         );
       }
@@ -1913,7 +1914,7 @@ class _ContractDetailScreenState extends State<_TenantContractDetails> {
         ThongBaoHelper.hienToast(
           context,
           tieuDe: 'Lỗi xuất file',
-          noiDung: 'Lỗi xuất file PDF phụ lục: $e',
+          noiDung: userErrorMessage(e, fallback: 'Chưa thể tạo PDF phụ lục. Vui lòng thử lại sau.'),
           type: ThongBaoType.thatBai,
         );
       }

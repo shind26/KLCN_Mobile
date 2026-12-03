@@ -1,3 +1,4 @@
+import 'package:nhatro_kieugiang/core/utils/ThongBaoLoi.dart';
 import 'package:flutter/material.dart';
 import 'package:nhatro_kieugiang/core/utils/ThongBaoHelper.dart';
 import 'package:nhatro_kieugiang/core/utils/TienIchDinhDang.dart';
@@ -482,7 +483,7 @@ class _RoomTransferDetailScreenState extends State<RoomTransferDetailScreen> {
       ThongBaoHelper.hienThongBao(
         context,
         tieuDe: 'Không Thể Gửi Yêu Cầu',
-        noiDung: 'Lỗi khi gửi yêu cầu chuyển phòng: $e',
+        noiDung: userErrorMessage(e, fallback: 'Chưa thể gửi yêu cầu chuyển phòng. Vui lòng thử lại sau.'),
         type: ThongBaoType.thatBai,
       );
     }

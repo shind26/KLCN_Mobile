@@ -278,7 +278,7 @@ class AuthService {
       debugPrint('Không thể hoàn tất đăng nhập.');
       return (
         success: false,
-        error: 'Lỗi kết nối cơ sở dữ liệu. Vui lòng thử lại!',
+        error: 'Chưa thể đăng nhập. Vui lòng kiểm tra mạng và thử lại.',
         user: null,
       );
     }

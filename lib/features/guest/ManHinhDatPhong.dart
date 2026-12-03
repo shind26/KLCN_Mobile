@@ -1,3 +1,4 @@
+import 'package:nhatro_kieugiang/core/utils/ThongBaoLoi.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -485,16 +486,14 @@ class _BookingScreenState extends State<BookingScreen> {
     } catch (e) {
       debugPrint('Lỗi đặt lịch hẹn hoặc tạo cọc thế chân: $e');
       if (!mounted) return;
-      String errorMsg = e.toString().replaceAll('Exception: ', '').trim();
-      errorMsg = errorMsg.replaceAll(RegExp(r'HTTP \d+ \([^)]+\):\s*'), '');
-      errorMsg = errorMsg.replaceAll('Phòng Phòng ', 'Phòng ');
+      final errorMsg = userErrorMessage(e, fallback: 'Chưa thể đặt phòng. Vui lòng tải lại danh sách và thử lại.');
 
       // Tải lại danh sách phòng trống thực tế để khách chọn phòng khác
       _fetchRooms();
 
       ThongBaoHelper.hienThongBao(
         context,
-        tieuDe: 'Phòng Đã Có Khách Giữ Chỗ',
+        tieuDe: 'Chưa thể đặt phòng',
         noiDung: errorMsg,
         type: ThongBaoType.canhBao,
       );

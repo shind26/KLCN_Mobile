@@ -1,3 +1,4 @@
+import 'package:nhatro_kieugiang/core/widgets/ManHinhLoi.dart';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:nhatro_kieugiang/features/splash/ManHinhKhoiDong.dart';
@@ -8,6 +9,7 @@ import 'package:nhatro_kieugiang/core/utils/ThongBaoHelper.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  ErrorWidget.builder = buildUserErrorWidget;
 
   // Khởi tạo Supabase Client
   await Supabase.initialize(

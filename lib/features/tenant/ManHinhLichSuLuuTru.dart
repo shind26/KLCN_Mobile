@@ -1,3 +1,4 @@
+import 'package:nhatro_kieugiang/core/utils/ThongBaoLoi.dart';
 import 'dart:async';
 import 'dart:io';
 
@@ -209,7 +210,7 @@ class _ManHinhLichSuLuuTruState extends State<ManHinhLichSuLuuTru> {
       ThongBaoHelper.hienToast(
         context,
         tieuDe: 'Lỗi hủy phiếu',
-        noiDung: 'Lỗi khi hủy: $e',
+        noiDung: userErrorMessage(e, fallback: 'Chưa thể hủy đăng ký lưu trú. Vui lòng thử lại sau.'),
         type: ThongBaoType.thatBai,
       );
     }

@@ -1,3 +1,4 @@
+import 'package:nhatro_kieugiang/core/utils/ThongBaoLoi.dart';
 import 'package:flutter/material.dart';
 import 'package:nhatro_kieugiang/core/services/DichVuXacThuc.dart';
 import 'package:nhatro_kieugiang/core/utils/ThongBaoHelper.dart';
@@ -652,7 +653,7 @@ class _RoomTransferHistoryScreenState extends State<RoomTransferHistoryScreen> {
         ThongBaoHelper.hienThongBao(
           context,
           tieuDe: 'Lỗi Hủy Yêu Cầu',
-          noiDung: 'Không thể hủy đơn: $e',
+          noiDung: userErrorMessage(e, fallback: 'Chưa thể hủy yêu cầu chuyển phòng. Vui lòng tải lại trạng thái và thử lại.'),
           type: ThongBaoType.thatBai,
         );
       }

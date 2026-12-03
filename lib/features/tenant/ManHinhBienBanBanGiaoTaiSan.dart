@@ -1,3 +1,4 @@
+import 'package:nhatro_kieugiang/core/utils/ThongBaoLoi.dart';
 import 'package:flutter/material.dart';
 import 'package:nhatro_kieugiang/core/services/DichVuXacThuc.dart';
 import 'package:nhatro_kieugiang/core/utils/ThongBaoHelper.dart';
@@ -299,7 +300,7 @@ class _ManHinhBienBanBanGiaoTaiSanState
         ThongBaoHelper.hienToast(
           context,
           tieuDe: 'Lỗi xác nhận bàn giao',
-          noiDung: 'Lỗi khi xác nhận bàn giao: $e',
+          noiDung: userErrorMessage(e, fallback: 'Chưa thể xác nhận bàn giao. Vui lòng thử lại sau.'),
           type: ThongBaoType.thatBai,
         );
       }

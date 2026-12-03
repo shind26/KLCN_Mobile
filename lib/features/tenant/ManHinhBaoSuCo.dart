@@ -1,3 +1,4 @@
+import 'package:nhatro_kieugiang/core/utils/ThongBaoLoi.dart';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -259,7 +260,7 @@ class _ManHinhBaoSuCoState extends State<ManHinhBaoSuCo> {
         ThongBaoHelper.hienToast(
           context,
           tieuDe: 'Lỗi gửi sự cố',
-          noiDung: 'Lỗi kết nối Supabase: $e',
+          noiDung: userErrorMessage(e, fallback: 'Chưa thể gửi báo cáo sự cố. Vui lòng thử lại sau.'),
           type: ThongBaoType.thatBai,
         );
       }

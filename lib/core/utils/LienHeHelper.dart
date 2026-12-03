@@ -1,3 +1,4 @@
+import 'package:nhatro_kieugiang/core/utils/ThongBaoLoi.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:nhatro_kieugiang/core/utils/ThongBaoHelper.dart';
@@ -36,7 +37,7 @@ class LienHeHelper {
         ThongBaoHelper.hienThongBao(
           context,
           tieuDe: 'Lỗi Zalo',
-          noiDung: 'Không thể kết nối Zalo: $e',
+          noiDung: userErrorMessage(e, fallback: 'Chưa thể mở Zalo. Vui lòng kiểm tra ứng dụng Zalo trên thiết bị.'),
           type: ThongBaoType.thatBai,
         );
       }
@@ -70,7 +71,7 @@ class LienHeHelper {
         ThongBaoHelper.hienThongBao(
           context,
           tieuDe: 'Lỗi cuộc gọi',
-          noiDung: 'Lỗi thực hiện cuộc gọi: $e',
+          noiDung: userErrorMessage(e, fallback: 'Chưa thể mở cuộc gọi. Vui lòng gọi trực tiếp số điện thoại của ban quản lý.'),
           type: ThongBaoType.thatBai,
         );
       }

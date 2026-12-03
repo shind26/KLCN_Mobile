@@ -1,3 +1,4 @@
+import 'package:nhatro_kieugiang/core/utils/ThongBaoLoi.dart';
 import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -1876,7 +1877,7 @@ class _ForgotPasswordSheetState extends State<_ForgotPasswordSheet> {
       if (mounted) {
         setState(() {
           _isLoading = false;
-          _errorMsg = 'Lỗi kết nối: $e';
+          _errorMsg = userErrorMessage(e, fallback: 'Chưa thể gửi mã xác nhận. Vui lòng kiểm tra mạng và thử lại.');
         });
       }
     }
@@ -1981,7 +1982,7 @@ class _ForgotPasswordSheetState extends State<_ForgotPasswordSheet> {
       if (mounted) {
         setState(() {
           _isLoading = false;
-          _errorMsg = 'Lỗi cập nhật mật khẩu: $e';
+          _errorMsg = userErrorMessage(e, fallback: 'Chưa thể đổi mật khẩu. Vui lòng thử lại sau.');
         });
       }
     }
