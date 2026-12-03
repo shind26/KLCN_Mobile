@@ -41,10 +41,7 @@ class MessagingService {
   static String _defaultUrl() {
     const configured = String.fromEnvironment('MESSAGING_API_URL');
     if (configured.isNotEmpty) return configured;
-    if (!kDebugMode) return '';
-    return !kIsWeb && defaultTargetPlatform == TargetPlatform.android
-        ? 'http://10.0.2.2:3000'
-        : 'http://127.0.0.1:3000';
+    return 'https://kieugiang.vercel.app';
   }
 
   String? get accountId => _accountId;
