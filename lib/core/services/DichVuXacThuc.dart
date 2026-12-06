@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'DichVuThongBaoHeThong.dart';
+import '../utils/ThongBaoHelper.dart';
 import 'dart:convert';
 import 'package:nhatro_kieugiang/core/services/DichVuTinNhan.dart';
 
@@ -27,6 +30,12 @@ class AuthService {
 
   static final ValueNotifier<UserModel?> currentUserNotifier =
       ValueNotifier<UserModel?>(null);
+
+  static void _publishUser(UserModel? user) {
+    unawaited(SystemNotificationService.setAccount(user?.maTaiKhoan));
+    ThongBaoHelper.setAccount(user?.maTaiKhoan);
+    currentUserNotifier.value = user;
+  }
 
   /// Kiểm tra mật khẩu (hỗ trợ cả chuẩn BCrypt $2a$, $2b$, $2y$ lẫn mật khẩu thường)
   static bool verifyPassword(
@@ -84,7 +93,7 @@ class AuthService {
       if (!rememberMe) {
         // Nếu không tick 'Ghi nhớ đăng nhập', xóa session cũ để người dùng vào với tư cách Khách vãng lai
         await prefs.remove(_keyCurrentUser);
-        currentUserNotifier.value = null;
+        _publishUser(null);
         debugPrint(
           '>>> [AuthService.init] rememberMe = false -> Chế độ Khách vãng lai (Chưa đăng nhập)',
         );
@@ -135,7 +144,7 @@ class AuthService {
               return;
             }
             await _saveSession(prefs, latestUser);
-            currentUserNotifier.value = latestUser;
+            _publishUser(latestUser);
             return;
           }
         } catch (_) {
@@ -146,12 +155,12 @@ class AuthService {
           await logout();
           return;
         }
-        currentUserNotifier.value = localUser;
+        _publishUser(localUser);
         debugPrint(
           '>>> [AuthService.init] Phục hồi phiên đăng nhập thành công: ${currentUserNotifier.value?.tenDangNhap} (Vai trò: ${currentUserNotifier.value?.vaiTro})',
         );
       } else {
-        currentUserNotifier.value = null;
+        _publishUser(null);
       }
     } catch (_) {
       debugPrint('Không thể khôi phục phiên đăng nhập.');
@@ -235,18 +244,15 @@ class AuthService {
 
       // Tự động kiểm tra trễ hạn hóa đơn quá 15 ngày đối với cư dân
       if (user.vaiTro == 'CuDan') {
-        final lockReason = await kiemTraVaTamKhoaNeuTreHan15Ngay(user.maTaiKhoan);
+        final lockReason = await kiemTraVaTamKhoaNeuTreHan15Ngay(
+          user.maTaiKhoan,
+        );
         if (lockReason != null) {
-          return (
-            success: false,
-            error: lockReason,
-            user: null,
-          );
+          return (success: false, error: lockReason, user: null);
         }
       }
 
       // UserModel chỉ chứa hồ sơ, không có trường mật khẩu/hash.
-
 
       // Lưu phiên đăng nhập nếu được chọn ghi nhớ
       final prefs = await SharedPreferences.getInstance();
@@ -263,15 +269,17 @@ class AuthService {
       // Start chat authentication using the same login request; no second prompt.
       if (user.isTenant && user.daDoiMatKhau) {
         MessagingService.instance.prepareLoginSession(
-          userId: user.maTaiKhoan, username: user.tenDangNhap,
-          password: password, remember: rememberMe,
+          userId: user.maTaiKhoan,
+          username: user.tenDangNhap,
+          password: password,
+          remember: rememberMe,
         );
       } else {
         await MessagingService.instance.clearSession();
       }
 
       // Cập nhật State toàn cục trong RAM cho phiên hiện tại (không lưu mật khẩu/hash)
-      currentUserNotifier.value = user;
+      _publishUser(user);
 
       return (success: true, error: null, user: user);
     } catch (_) {
@@ -335,13 +343,11 @@ class AuthService {
 
         // Tự động kiểm tra trễ hạn hóa đơn quá 15 ngày đối với cư dân
         if (user.vaiTro == 'CuDan') {
-          final lockReason = await kiemTraVaTamKhoaNeuTreHan15Ngay(user.maTaiKhoan);
+          final lockReason = await kiemTraVaTamKhoaNeuTreHan15Ngay(
+            user.maTaiKhoan,
+          );
           if (lockReason != null) {
-            return (
-              success: false,
-              error: lockReason,
-              user: null,
-            );
+            return (success: false, error: lockReason, user: null);
           }
         }
       } else {
@@ -379,7 +385,7 @@ class AuthService {
       await prefs.setString(_keySavedUsername, cleanPhone);
 
       // Cập nhật State toàn cục
-      currentUserNotifier.value = user;
+      _publishUser(user);
 
       return (success: true, error: null, user: user);
     } catch (_) {
@@ -400,13 +406,13 @@ class AuthService {
       await prefs.remove(_keySavedUsername);
       await prefs.setBool(_keyRememberMe, false);
       await MessagingService.instance.clearSession();
-      currentUserNotifier.value = null;
+      _publishUser(null);
       debugPrint(
         '>>> [AuthService.logout] Đã đăng xuất và xóa toàn bộ session lưu',
       );
     } catch (_) {
       debugPrint('Không thể xóa phiên đăng nhập trên thiết bị.');
-      currentUserNotifier.value = null;
+      _publishUser(null);
     }
   }
 
@@ -425,7 +431,7 @@ class AuthService {
   /// Cập nhật user hiện tại và lưu vào SharedPreferences
   static Future<void> updateCurrentUser(UserModel updatedUser) async {
     try {
-      currentUserNotifier.value = updatedUser;
+      _publishUser(updatedUser);
       final prefs = await SharedPreferences.getInstance();
       await _saveSession(prefs, updatedUser);
     } catch (_) {

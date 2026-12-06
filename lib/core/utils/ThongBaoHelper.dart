@@ -4,16 +4,31 @@ import 'package:shared_preferences/shared_preferences.dart';
 enum ThongBaoType { thanhCong, canhBao, thatBai, thongTin }
 
 class ThongBaoHelper {
+  static String _accountId = '';
+  static int _version = 0;
+  static void setAccount(String? raw) {
+    final account = raw?.trim() ?? '';
+    if (_accountId == account) return;
+    _accountId = account;
+    _version++;
+    _daXemTags.clear();
+    _daKhoiTao = false;
+  }
+
+  static String _key(String account) =>
+      'kieugiang_daxem_thongbao_keys_${Uri.encodeComponent(account)}';
   // Bộ nhớ đệm lưu các thông báo / sự kiện người dùng đã bấm 'Đã hiểu'
   static final Set<String> _daXemTags = {};
   static bool _daKhoiTao = false;
 
   /// Khởi tạo và nạp danh sách tag đã bấm xác nhận từ SharedPreferences
   static Future<void> init() async {
-    if (_daKhoiTao) return;
+    if (_daKhoiTao || _accountId.isEmpty) return;
+    final account = _accountId, version = _version;
     try {
       final prefs = await SharedPreferences.getInstance();
-      final list = prefs.getStringList('kieugiang_daxem_thongbao_keys') ?? [];
+      final list = prefs.getStringList(_key(account)) ?? [];
+      if (version != _version) return;
       _daXemTags.addAll(list);
       _daKhoiTao = true;
     } catch (e) {
@@ -30,6 +45,8 @@ class ThongBaoHelper {
   /// Đánh dấu một sự kiện đã được xem và lưu vĩnh viễn vào SharedPreferences
   static Future<void> danhDauDaXem(String? tag) async {
     if (tag == null || tag.isEmpty) return;
+    if (_accountId.isEmpty) return;
+    final account = _accountId;
     _daXemTags.add(tag);
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -37,7 +54,7 @@ class ThongBaoHelper {
       if (list.length > 300) {
         list.removeRange(0, list.length - 300);
       }
-      await prefs.setStringList('kieugiang_daxem_thongbao_keys', list);
+      await prefs.setStringList(_key(account), list);
     } catch (_) {}
   }
 
@@ -56,11 +73,13 @@ class ThongBaoHelper {
     bool force = false,
   }) async {
     if (!context.mounted) return;
+    final version = _version;
 
     if (tag != null && tag.isNotEmpty && !force) {
       if (!_daKhoiTao) {
         await init();
       }
+      if (version != _version) return;
       if (_daXemTags.contains(tag)) {
         debugPrint(
           '[THONG_BAO] Bỏ qua vì người dùng đã bấm Đã hiểu trước đó cho tag=$tag',

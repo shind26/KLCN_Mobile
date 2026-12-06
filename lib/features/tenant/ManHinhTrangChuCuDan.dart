@@ -1,3 +1,7 @@
+import 'package:nhatro_kieugiang/core/services/QuyenThaoTacCuDan.dart';
+import 'package:nhatro_kieugiang/core/services/PhamViThongBao.dart';
+import 'package:nhatro_kieugiang/core/services/HopThuThongBaoKhach.dart';
+import 'package:nhatro_kieugiang/core/services/DichVuHopDong.dart';
 import 'package:nhatro_kieugiang/core/utils/ThongBaoLoi.dart';
 import 'package:nhatro_kieugiang/features/tenant/ManHinhTinNhan.dart';
 import 'dart:async';
@@ -62,7 +66,7 @@ class TenantHomeScreen extends StatefulWidget {
 }
 
 class _TenantHomeScreenState extends State<TenantHomeScreen>
-    with TickerProviderStateMixin {
+    with TickerProviderStateMixin, WidgetsBindingObserver {
   late int _selectedTabIndex;
   bool _daHienPopupNhacGiaHanTrongPhien = false;
   bool _daGuiYeuCauGiaHan = false;
@@ -80,6 +84,8 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
 
   // ─── Dữ liệu thực từ Supabase ──────────────────────────────
   bool _isLoading = true;
+  int _tenantLoadSequence = 0;
+  bool _appInForeground = true;
   String? _loadError;
 
   HopDongModel? _hopDong; // hợp đồng đang hiệu lực
@@ -142,6 +148,41 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
   late Animation<Offset> _bannerSlideAnimation;
   Map<String, dynamic>? _floatingNotification;
   Timer? _floatingNotificationTimer;
+  void _onNotificationAccountChanged() {
+    if (!mounted || _notificationDataAccount == AuthService.currentUser?.maTaiKhoan) return;
+    _notificationLoadVersion++;
+    _notificationDataAccount = '';
+    setState(() {
+      _danhSachThongBao.clear();
+      _danhSachIdDaDoc.clear();
+      _floatingNotification = null;
+      _loadError = 'Phiên đăng nhập đã thay đổi. Vui lòng mở lại trang chủ.';
+    });
+  }
+
+  Future<void> _openIncidentReport() async {
+    final user=AuthService.currentUser;
+    try {
+      await requireActiveTenantContext(Supabase.instance.client,user);
+      if(!mounted || AuthService.currentUser?.maTaiKhoan!=user?.maTaiKhoan)return;
+      await Navigator.push(context,MaterialPageRoute(builder:(_)=>const ManHinhBaoSuCo()));
+      if(mounted && AuthService.currentUser?.maTaiKhoan==user?.maTaiKhoan) _fetchTenantData();
+    } catch(error) {
+      if(!mounted)return;
+      ThongBaoHelper.hienToast(context,tieuDe:'Chưa thể báo sự cố',noiDung:userErrorMessage(error,fallback:'Chưa thể kiểm tra hợp đồng. Vui lòng thử lại.'),type:ThongBaoType.canhBao);
+    }
+  }
+
+  String _notificationDataAccount = '';
+  int _notificationLoadVersion = 0;
+  TenantNotificationScope get _notificationScope {
+    final user = AuthService.currentUser;
+    if (user == null || !user.isTenant || !user.isActive || user.maTaiKhoan != _notificationDataAccount || SystemNotificationService.accountId != user.maTaiKhoan) {
+      return const TenantNotificationScope(accountId: '');
+    }
+    return TenantNotificationScope(accountId: user.maTaiKhoan, contractId: _hopDong?.maHopDong ?? '', roomId: _hopDong?.maPhong ?? '', building: _phong?.toaNha ?? '');
+  }
+
   final List<Map<String, dynamic>> _danhSachThongBao = [];
   final Set<String> _danhSachIdDaDoc = {};
   int get _soThongBaoChuaDoc => SystemNotificationService.soThongBaoChuaDoc;
@@ -385,6 +426,8 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
   @override
   void initState() {
     super.initState();
+    AuthService.currentUserNotifier.addListener(_onNotificationAccountChanged);
+    WidgetsBinding.instance.addObserver(this);
     _selectedTabIndex = widget.initialTabIndex;
     _hopDong = widget.initialContract;
     _khachThueData = widget.initialTenantData;
@@ -443,7 +486,7 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
         );
 
     // Khởi tạo danh sách thông báo ban đầu
-    _khoiTaoThongBaoMacDinh();
+
 
     // Khởi tạo cài đặt thông báo ứng dụng đã lưu
     SharedPreferences.getInstance().then((prefs) {
@@ -462,115 +505,26 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
     _fetchTenantData();
   }
 
-  void _khoiTaoThongBaoMacDinh() {
-    SystemNotificationService.addInAppNotification(
-      id: 'tb_default_1',
-      tieuDe: 'Chào mừng cư dân mới đến với Kiêu Giang House!',
-      noiDung:
-          'Chúc bạn có một không gian sống văn minh, tiện nghi và thoải mái.',
-      loai: 'toa_nha',
-      thoiGian: DateTime.now().subtract(const Duration(hours: 2)),
-    );
-    SystemNotificationService.addInAppNotification(
-      id: 'tb_default_2',
-      tieuDe: 'Lịch sục rửa bồn nước tòa nhà chiều nay',
-      noiDung:
-          'Quý cư dân lưu ý sục rửa bồn nước chiều nay từ 13h30 đến 15h30.',
-      loai: 'toa_nha',
-      thoiGian: DateTime.now().subtract(const Duration(hours: 5)),
-    );
-  }
-
   /// Kiểm tra xem thông báo từ bảng `thong_bao` có dành cho cư dân hiện tại không
-  bool _isThongBaoDanhChoToi(Map<String, dynamic> row) {
-    final rowTaiKhoan = row['ma_tai_khoan']?.toString().trim();
-    final rowPhong = row['ma_phong']?.toString().trim();
-    final rowToaNha = row['toa_nha']?.toString().trim();
+  bool _isThongBaoDanhChoToi(Map<String, dynamic> row) => _notificationScope.allows(row);
 
-    // 1. Nếu cả 3 trường đều rỗng/null -> Thông báo chung toàn hệ thống/tất cả cư dân
-    final bool isChung =
-        (rowTaiKhoan == null || rowTaiKhoan.isEmpty) &&
-        (rowPhong == null || rowPhong.isEmpty) &&
-        (rowToaNha == null || rowToaNha.isEmpty);
-    if (isChung) return true;
-
-    // 2. Nếu khớp mã tài khoản
-    if (rowTaiKhoan != null && rowTaiKhoan.isNotEmpty) {
-      final user = AuthService.currentUser;
-      final myMaTk =
-          user?.maTaiKhoan ?? _khachThueData?['ma_tai_khoan']?.toString() ?? '';
-      if (myMaTk.isNotEmpty &&
-          rowTaiKhoan.toLowerCase() == myMaTk.toLowerCase()) {
-        return true;
-      }
-    }
-
-    // 3. Nếu khớp mã phòng
-    if (rowPhong != null && rowPhong.isNotEmpty) {
-      final myRoomRaw = _hopDong?.maPhong ?? widget.roomNumber ?? 'P203';
-      final myRoomDigits = myRoomRaw.replaceAll(RegExp(r'[^0-9]'), '');
-      final rowRoomDigits = rowPhong.replaceAll(RegExp(r'[^0-9]'), '');
-      if (myRoomDigits.isNotEmpty &&
-          (myRoomDigits == rowRoomDigits ||
-              myRoomRaw.toLowerCase() == rowPhong.toLowerCase())) {
-        return true;
-      }
-    }
-
-    // 4. Nếu khớp tòa nhà
-    if (rowToaNha != null && rowToaNha.isNotEmpty) {
-      final myBuilding = (_phong?.toaNha ?? 'Kiêu Giang').toLowerCase();
-      if (rowToaNha.toLowerCase().contains(myBuilding) ||
-          myBuilding.contains(rowToaNha.toLowerCase())) {
-        return true;
-      }
-    }
-
-    return false;
-  }
-
-  /// Cập nhật đã đọc lên bảng thong_bao trên Supabase
   Future<void> _danhDauDaDocThongBaoSupabase(String maThongBao) async {
-    if (maThongBao.isEmpty) return;
+    final scope = _notificationScope;
     try {
-      await Supabase.instance.client
-          .from('thong_bao')
-          .update({'da_doc': true})
-          .eq('ma_thong_bao', maThongBao);
-    } catch (e) {
-      debugPrint('[NOTIF] Lỗi cập nhật da_doc cho $maThongBao: $e');
-    }
+      await markTenantNotificationsRead(Supabase.instance.client, scope, [maThongBao], isCurrent: () => mounted && scope.identity == _notificationScope.identity);
+    } catch (_) { debugPrint('Chưa thể đồng bộ trạng thái đã đọc.'); }
   }
 
-  /// Cập nhật tất cả thông báo của cư dân thành đã đọc trên Supabase
   Future<void> _danhDauTatCaDaDocSupabase() async {
+    final scope = _notificationScope;
+    final ids = _danhSachThongBao.map((row) => row['id']?.toString() ?? '').where((id) => id.startsWith('tb_table_')).map((id) => id.substring('tb_table_'.length));
     try {
-      final db = Supabase.instance.client;
-      final user = AuthService.currentUser;
-      final myMaTk =
-          user?.maTaiKhoan ?? _khachThueData?['ma_tai_khoan']?.toString() ?? '';
-      final myRoomRaw = _hopDong?.maPhong ?? widget.roomNumber ?? 'P203';
-      final myRoomDigits = myRoomRaw.replaceAll(RegExp(r'[^0-9]'), '');
-
-      if (myMaTk.isNotEmpty) {
-        await db
-            .from('thong_bao')
-            .update({'da_doc': true})
-            .eq('ma_tai_khoan', myMaTk);
-      }
-      if (myRoomDigits.isNotEmpty) {
-        await db
-            .from('thong_bao')
-            .update({'da_doc': true})
-            .or('ma_phong.eq.P$myRoomDigits,ma_phong.eq.$myRoomDigits');
-      }
-    } catch (e) {
-      debugPrint('[NOTIF] Lỗi markAllAsRead Supabase: $e');
-    }
+      await markTenantNotificationsRead(Supabase.instance.client, scope, ids, isCurrent: () => mounted && scope.identity == _notificationScope.identity);
+    } catch (_) { debugPrint('Chưa thể đồng bộ trạng thái đã đọc.'); }
   }
 
-  /// Hiển thị hộp thoại chi tiết thông báo từ BQL gửi xuống
   void _hienChiTietThongBaoModal(Map<String, dynamic> row) {
+    if (!_isThongBaoDanhChoToi(row)) return;
     final maThongBao = row['ma_thong_bao']?.toString() ?? '';
     final tieuDe = row['tieu_de']?.toString() ?? 'Thông Báo Cư Dân';
     final noiDung = row['noi_dung']?.toString() ?? '';
@@ -713,11 +667,13 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
 
   /// Đồng bộ toàn bộ thông báo thực từ Supabase vào trung tâm chuông thông báo
   Future<void> _dongBoDanhSachThongBao() async {
+    final scope = _notificationScope, version = ++_notificationLoadVersion;
+    bool current() => mounted && version == _notificationLoadVersion && scope.signedIn && scope.identity == _notificationScope.identity;
+    if (!current()) return;
     try {
       final db = Supabase.instance.client;
-      final activeHd =
-          _hopDong?.maHopDong ?? (maHopDong.isNotEmpty ? maHopDong : 'HD001');
-      final activeRoom = _hopDong?.maPhong ?? (widget.roomNumber ?? 'P203');
+      final activeHd = scope.contractId;
+      final activeRoom = scope.roomId;
 
       final List<Map<String, dynamic>> danhSachMoi = [];
 
@@ -728,16 +684,11 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
 
       try {
         final notifResults = await Future.wait([
-          db
-              .from('thong_bao')
-              .select()
-              .order('ngay_tao', ascending: false)
-              .limit(30)
-              .catchError((_) => []),
+          loadTenantNotifications(db, scope).catchError((_) => <Map<String,dynamic>>[]),
           db
               .from('yeu_cau_chuyen_phong')
               .select()
-              .or('ma_hop_dong_ht.eq.$activeHd,ma_phong_cu.eq.$activeRoom')
+              .eq('ma_hop_dong_ht', activeHd)
               .order('ngay_tao', ascending: false)
               .catchError((_) => []),
           db
@@ -747,6 +698,7 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
               .order('ngay_lap', ascending: false)
               .catchError((_) => []),
         ]);
+        if (!current()) return;
         thongBaoRows = notifResults[0] as List;
         yccpRows = notifResults[1] as List;
         plghRows = notifResults[2] as List;
@@ -754,6 +706,7 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
         debugPrint('[NOTIF] Lỗi tải dữ liệu thông báo song song: $e');
       }
 
+      if (!current()) return;
       // 0. Xử lý thông báo từ bảng `thong_bao` (Supabase)
       try {
         for (final row in thongBaoRows) {
@@ -1129,6 +1082,7 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
               context,
               MaterialPageRoute(
                 builder: (_) => PaymentCompletedScreen(
+                  recordReceiptOnOpen: false,
                   hoaDon: _hoaDonMoiNhat!,
                   tenPhong: 'Phòng $activeRoom',
                   bankName: 'MB Bank (Quân Đội)',
@@ -1167,16 +1121,14 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
 
       // 3.5. Đồng bộ thông báo đăng ký khách lưu trú qua đêm từ Supabase
       try {
-        final pDigits = activeRoom.replaceAll(RegExp(r'[^0-9]'), '');
         final guestNotifRes = await db
             .from('dang_ky_khach_qua_dem')
             .select()
-            .or(
-              'ma_phong.eq.P$pDigits,ma_phong.eq.$pDigits,ma_phong.eq.$activeRoom',
-            )
+            .eq('ma_phong', activeRoom)
             .order('tu_ngay', ascending: false)
             .limit(5);
 
+        if (!current()) return;
         for (final g in (guestNotifRes as List)) {
           final st = g['trang_thai']?.toString() ?? '';
           final maDk = g['ma_dang_ky']?.toString() ?? '';
@@ -1314,42 +1266,12 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
         }
       }
 
-      // 4. Thông báo tòa nhà mặc định
-      danhSachMoi.addAll([
-        {
-          'id': 'tb_default_1',
-          'tieu_de': 'Chào mừng cư dân mới đến với Kiêu Giang House!',
-          'noi_dung':
-              'Chúc bạn có một không gian sống văn minh, tiện nghi và thoải mái.',
-          'loai': 'toa_nha',
-          'thoi_gian': DateTime.now().subtract(const Duration(days: 1)),
-          'da_doc': true,
-          'is_error': false,
-        },
-        {
-          'id': 'tb_default_2',
-          'tieu_de': 'Lịch sục rửa bồn nước tòa nhà chiều nay',
-          'noi_dung':
-              'Quý cư dân lưu ý sục rửa bồn nước chiều nay từ 13h30 đến 15h30.',
-          'loai': 'toa_nha',
-          'thoi_gian': DateTime.now().subtract(const Duration(hours: 5)),
-          'da_doc': true,
-          'is_error': false,
-        },
-      ]);
-
-      if (mounted) {
+      if (current()) {
         for (final item in danhSachMoi) {
-          SystemNotificationService.addInAppNotification(
-            id: item['id']?.toString() ?? '',
-            tieuDe: item['tieu_de']?.toString() ?? '',
-            noiDung: item['noi_dung']?.toString() ?? '',
-            loai: item['loai']?.toString() ?? 'thong_bao',
-            isError: item['is_error'] == true,
-            thoiGian: item['thoi_gian'] as DateTime?,
-            onXem: item['on_xem'] as VoidCallback?,
-          );
+          final open = item['on_xem'];
+          if (open is VoidCallback) item['on_xem'] = () { if (current()) open(); };
         }
+        SystemNotificationService.replaceTenantSnapshot(danhSachMoi);
         setState(() {
           _danhSachThongBao.clear();
           _danhSachThongBao.addAll(danhSachMoi);
@@ -1362,6 +1284,8 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
 
   @override
   void dispose() {
+    AuthService.currentUserNotifier.removeListener(_onNotificationAccountChanged);
+    WidgetsBinding.instance.removeObserver(this);
     _waveController.dispose();
     _beaconPulseController.dispose();
     _cardGlowController.dispose();
@@ -1374,6 +1298,12 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
     super.dispose();
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _appInForeground = state == AppLifecycleState.resumed;
+    if (_appInForeground) _fetchTenantData(isSilent: true);
+  }
+
   /// Tải toàn bộ dữ liệu cư dân từ Supabase theo tài khoản đăng nhập
   Future<void> _fetchTenantData({bool isSilent = false}) async {
     if (!mounted) return;
@@ -1384,9 +1314,12 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
       });
     }
 
+    final loadSequence = ++_tenantLoadSequence;
+    final user = AuthService.currentUser;
+    bool currentLoad() => mounted && loadSequence == _tenantLoadSequence &&
+        AuthService.currentUser?.maTaiKhoan == user?.maTaiKhoan;
     try {
       final db = Supabase.instance.client;
-      final user = AuthService.currentUser;
 
       // ── 0. Kiểm tra tài khoản bị khóa trong nền (chạy ngầm, không nghẽn luồng tải chính) ─────────
       if (user != null && user.maTaiKhoan.isNotEmpty) {
@@ -1396,7 +1329,7 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
             .eq('ma_tai_khoan', user.maTaiKhoan)
             .maybeSingle()
             .then((accRow) {
-          if (!mounted) return;
+          if (!currentLoad()) return;
           final status = (accRow?['trang_thai']?.toString() ?? '').trim();
           final stLower = status.toLowerCase();
           final isLocked = stLower == 'khoa' ||
@@ -1413,277 +1346,40 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
         }).catchError((_) {});
       }
 
-      // ── 1 & 2. Tái sử dụng hợp đồng & khách thuê nếu đã có sẵn trong State ──
-      Map<String, dynamic>? khachThueRow = _khachThueData;
-      Map<String, dynamic>? hopDongRow =
-          _hopDong != null ? _hopDong!.toJson() : null;
-
-      if (hopDongRow == null) {
-        if (user != null && user.maTaiKhoan.isNotEmpty) {
-          khachThueRow = await db
-              .from('khach_thue')
-              .select()
-              .eq('ma_tai_khoan', user.maTaiKhoan)
-              .maybeSingle();
-        }
-
-        if (khachThueRow != null) {
-          final maKhach = khachThueRow['ma_khach']?.toString() ?? '';
-          final chiTietList = await db
-              .from('chi_tiet_hop_dong_khach_thue')
-              .select('ma_hop_dong')
-              .eq('ma_khach', maKhach);
-
-          if (chiTietList.isNotEmpty) {
-            final maHopDongs = (chiTietList as List)
-                .map((e) => e['ma_hop_dong']?.toString() ?? '')
-                .where((s) => s.isNotEmpty)
-                .toList();
-
-            if (maHopDongs.isNotEmpty) {
-              final rows = await db
-                  .from('hop_dong')
-                  .select()
-                  .inFilter('ma_hop_dong', maHopDongs)
-                  .neq('trang_thai', 'Đã hủy')
-                  .order('ngay_bd', ascending: false);
-
-              if (rows.isNotEmpty) {
-                hopDongRow = rows.firstWhere((r) {
-                  final st =
-                      r['trang_thai']?.toString().toLowerCase().trim() ?? '';
-                  return [
-                    'còn hạn',
-                    'đang thuê',
-                    'hieuluc',
-                    'chờ tl',
-                    'chờ thanh lý',
-                  ].contains(st);
-                }, orElse: () => rows.first);
-              }
-            }
-          }
-
-          if (hopDongRow == null && maKhach.isNotEmpty) {
-            try {
-              final hdDaiDienList = await db
-                  .from('hop_dong')
-                  .select()
-                  .eq('ma_khach_dai_dien', maKhach)
-                  .neq('trang_thai', 'Đã hủy')
-                  .order('ngay_bd', ascending: false);
-              if (hdDaiDienList.isNotEmpty) {
-                hopDongRow = hdDaiDienList.firstWhere((r) {
-                  final st =
-                      r['trang_thai']?.toString().toLowerCase().trim() ?? '';
-                  return [
-                    'còn hạn',
-                    'đang thuê',
-                    'hieuluc',
-                    'chờ tl',
-                    'chờ thanh lý',
-                  ].contains(st);
-                }, orElse: () => hdDaiDienList.first);
-              }
-            } catch (_) {}
-          }
-        }
-
-        hopDongRow ??= maHopDong.isNotEmpty
-            ? await db
-                  .from('hop_dong')
-                  .select()
-                  .eq('ma_hop_dong', maHopDong)
-                  .maybeSingle()
-            : null;
-      }
-
-      if (hopDongRow == null && mounted) {
+      // Always use the persisted contract after approval; never infer room/rent from old annexes.
+      final contractRow = await findTenantContract(db, user);
+      if (!currentLoad()) return;
+      if (contractRow == null) {
         setState(() {
+          _hopDong = null;
+          _phong = null;
           _isLoading = false;
-          if (_hopDong == null) {
-            _loadError = 'Không tìm thấy hợp đồng hiệu lực.';
-          }
+          _loadError = 'Không tìm thấy hợp đồng hiệu lực thuộc tài khoản của bạn.';
         });
         return;
       }
-
-      final validHdMap = Map<String, dynamic>.from(hopDongRow!);
-
-      // ── AUTO-SYNC: TỰ ĐỘNG ĐỒNG BỘ NẾU CÓ PHỤ LỤC / YÊU CẦU CHUYỂN PHÒNG ĐÃ DUYỆT ──
+      final hd = HopDongModel.fromJson(contractRow);
+      final profiles = await db.from('khach_thue').select().eq('ma_tai_khoan', user!.maTaiKhoan);
+      Map<String, dynamic>? khachThueRow;
+      for (final profile in profiles) {
+        khachThueRow ??= Map<String, dynamic>.from(profile);
+        if (profile['ma_khach'] == hd.maKhachDaiDien) {
+          khachThueRow = Map<String, dynamic>.from(profile);
+          break;
+        }
+      }
       bool daGuiGiaHan = false;
       try {
-        final currentContractCode = validHdMap['ma_hop_dong']?.toString() ?? '';
-        if (currentContractCode.isNotEmpty) {
-          String? newRoomCode;
-          num? newRentPrice;
-
-          // 1. Quét phụ lục hợp đồng đã duyệt cho hợp đồng này
-          try {
-            final plRows = await db
-                .from('phu_luc_hop_dong')
-                .select()
-                .eq('ma_hop_dong', currentContractCode);
-
-            for (final pl in (plRows as List)) {
-              final plMap = Map<String, dynamic>.from(pl as Map);
-              final tt = (plMap['trang_thai']?.toString() ?? '').toLowerCase().trim();
-              final isApproved = !tt.contains('chờ') &&
-                  !tt.contains('cho') &&
-                  (tt.contains('đã duyệt') ||
-                      tt.contains('da duyet') ||
-                      tt.contains('hoàn tất') ||
-                      tt.contains('hoan tat') ||
-                      tt == 'approved');
-              final maPl = plMap['ma_phu_luc']?.toString().toUpperCase() ?? '';
-              final noiDung = plMap['noi_dung_dieu_chinh']?.toString() ?? '';
-              final isPlChuyenPhong = maPl.startsWith('PLCP') ||
-                  noiDung.toLowerCase().contains('chuyển') ||
-                  (plMap['ma_phong_moi']?.toString() ?? '').isNotEmpty;
-
-              if (!isPlChuyenPhong) {
-                final isPendingGiaHan = tt.contains('chờ') ||
-                    tt.contains('cho') ||
-                    tt.contains('đang');
-                if (isApproved || isPendingGiaHan) {
-                  daGuiGiaHan = true;
-                }
-                if (isApproved) {
-                  final ngayGhDen = plMap['ngay_gia_han_den']?.toString() ?? '';
-                  if (ngayGhDen.isNotEmpty) {
-                    final oldKt = validHdMap['ngay_kt']?.toString() ?? '';
-                    if (oldKt != ngayGhDen) {
-                      validHdMap['ngay_kt'] = ngayGhDen;
-                      db
-                          .from('hop_dong')
-                          .update({'ngay_kt': ngayGhDen})
-                          .eq('ma_hop_dong', currentContractCode)
-                          .catchError((_) {});
-                    }
-                  }
-                }
-              }
-
-              if (isApproved && isPlChuyenPhong) {
-                String? rCode = plMap['ma_phong_moi']?.toString().trim();
-                if (rCode == null || rCode.isEmpty) {
-                  final m = RegExp(r'sang\s+(?:phòng\s+)?(P?\d+)', caseSensitive: false)
-                      .firstMatch(noiDung);
-                  if (m != null) {
-                    rCode = m.group(1)?.trim();
-                  }
-                }
-                if (rCode != null && rCode.isNotEmpty) {
-                  newRoomCode = rCode;
-                  final g = plMap['gia_thue_moi'];
-                  if (g != null) {
-                    newRentPrice = num.tryParse(g.toString());
-                  }
-                  break;
-                }
-              }
-            }
-          } catch (ePl) {
-            debugPrint('[AUTO_SYNC] Lỗi quét phu_luc_hop_dong: $ePl');
-          }
-
-          // 2. Fallback: Quét yeu_cau_chuyen_phong
-          if (newRoomCode == null || newRoomCode.isEmpty) {
-            try {
-              final yccpRows = await db
-                  .from('yeu_cau_chuyen_phong')
-                  .select()
-                  .eq('ma_hop_dong_ht', currentContractCode);
-
-              for (final yc in (yccpRows as List)) {
-                final ycMap = Map<String, dynamic>.from(yc as Map);
-                final tt = (ycMap['trang_thai_tien_do']?.toString() ?? '')
-                    .toLowerCase()
-                    .trim();
-                final isApproved = !tt.contains('chờ') &&
-                    !tt.contains('cho') &&
-                    (tt.contains('đã duyệt') ||
-                        tt.contains('da duyet') ||
-                        tt.contains('hoàn tất') ||
-                        tt.contains('hoan tat') ||
-                        tt == 'approved');
-                final rCode = ycMap['ma_phong_moi']?.toString().trim();
-                if (isApproved && rCode != null && rCode.isNotEmpty) {
-                  newRoomCode = rCode;
-                  break;
-                }
-              }
-            } catch (eYc) {
-              debugPrint('[AUTO_SYNC] Lỗi quét yeu_cau_chuyen_phong: $eYc');
-            }
-          }
-
-          if (newRoomCode != null && newRoomCode.isNotEmpty) {
-            final oldRoomCode = validHdMap['ma_phong']?.toString() ?? '';
-            if (newRoomCode != oldRoomCode) {
-              debugPrint(
-                '[AUTO_SYNC_CHUYEN_PHONG] Phát hiện phụ lục chuyển phòng đã duyệt sang $newRoomCode (phòng cũ $oldRoomCode). Cập nhật hợp đồng $currentContractCode.',
-              );
-              validHdMap['ma_phong'] = newRoomCode;
-              final updateHd = <String, dynamic>{'ma_phong': newRoomCode};
-              if (newRentPrice != null && newRentPrice > 0) {
-                validHdMap['gia_thue_thoa_thuan'] = newRentPrice;
-                updateHd['gia_thue_thoa_thuan'] = newRentPrice;
-              }
-
-              // Đồng bộ cập nhật thẳng vào Supabase
-              try {
-                await db
-                    .from('hop_dong')
-                    .update(updateHd)
-                    .eq('ma_hop_dong', currentContractCode);
-
-                final cleanOld = oldRoomCode.replaceAll(RegExp(r'[^0-9]'), '');
-                final cleanNew = newRoomCode.replaceAll(RegExp(r'[^0-9]'), '');
-
-                if (oldRoomCode.isNotEmpty) {
-                  try {
-                    await db
-                        .from('phong')
-                        .update({'trang_thai': 'Trống'})
-                        .or('ma_phong.eq.$oldRoomCode,ma_phong.eq.P$cleanOld,ma_phong.eq.$cleanOld');
-                  } catch (_) {}
-                }
-                try {
-                  await db
-                      .from('phong')
-                      .update({'trang_thai': 'Đang thuê'})
-                      .or('ma_phong.eq.$newRoomCode,ma_phong.eq.P$cleanNew,ma_phong.eq.$cleanNew');
-                } catch (_) {}
-
-                if (khachThueRow != null && khachThueRow['ma_khach'] != null) {
-                  await db
-                      .from('khach_thue')
-                      .update({'ma_phong': newRoomCode})
-                      .eq('ma_khach', khachThueRow['ma_khach']);
-                }
-              } catch (eSync) {
-                debugPrint('[AUTO_SYNC_CHUYEN_PHONG] Lỗi sync DB: $eSync');
-              }
-            }
-          }
-        }
-      } catch (ePlCheck) {
-        debugPrint('[AUTO_SYNC_CHUYEN_PHONG] Lỗi kiểm tra phụ lục: $ePlCheck');
-      }
-
-      final hd = HopDongModel.fromJson(validHdMap);
-
-      // Fallback: nếu khachThueRow null theo ma_tai_khoan, tìm theo ma_khach_dai_dien của hợp đồng
-      if (khachThueRow == null && hd.maKhachDaiDien.isNotEmpty) {
-        try {
-          khachThueRow = await db
-              .from('khach_thue')
-              .select()
-              .eq('ma_khach', hd.maKhachDaiDien)
-              .maybeSingle();
-        } catch (_) {}
-      }
+        final annexes = await db.from('phu_luc_hop_dong').select().eq('ma_hop_dong', hd.maHopDong);
+        daGuiGiaHan = annexes.any((row) {
+          final content = row['noi_dung_dieu_chinh']?.toString().toLowerCase() ?? '';
+          final code = row['ma_phu_luc']?.toString().toUpperCase() ?? '';
+          final transfer = (row['ma_phong_moi']?.toString() ?? '').isNotEmpty || code.startsWith('PLCP') || content.contains('chuyển');
+          final status = row['trang_thai']?.toString().toLowerCase() ?? '';
+          return !transfer && (status.contains('chờ') || status.contains('cho') || status.contains('đang') || status.contains('đã duyệt') || status == 'approved');
+        });
+      } catch (_) {}
+      if (!currentLoad()) return;
 
       // ── 3 -> 9. Tải song song toàn bộ dữ liệu phòng, hóa đơn, thành viên, sự cố, tài sản, xe ──
       final curRoom = hd.maPhong;
@@ -1924,12 +1620,14 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
         debugPrint('Lỗi xử lý phuong_tien: $err');
       }
 
-      if (!mounted) return;
+      if (!currentLoad()) return;
       setState(() {
         if (TenantHomeScreen.pendingTabIndex != null) {
           _selectedTabIndex = TenantHomeScreen.pendingTabIndex!;
           TenantHomeScreen.pendingTabIndex = null;
         }
+        _loadError = null;
+        _notificationDataAccount = user.maTaiKhoan;
         _hopDong = hd;
         _phong = activeRoom ??
             (phongRow != null
@@ -1947,6 +1645,7 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
         _daGuiYeuCauGiaHan = daGuiGiaHan;
         _isLoading = false;
       });
+      SystemNotificationService.setTenantContext(_notificationScope.identity);
       _dongBoDanhSachThongBao();
       _kiemTraVaHienPopupNhacGiaHan();
       _initRealtimeTracking();
@@ -1980,7 +1679,7 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
       );
     } catch (e, st) {
       debugPrint('Lỗi _fetchTenantData: $e\n$st');
-      if (mounted) {
+      if (currentLoad()) {
         setState(() {
           _isLoading = false;
           if (_hopDong == null) {
@@ -2137,9 +1836,6 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
           schema: 'public',
           table: 'phu_luc_hop_dong',
           callback: (payload) {
-            debugPrint(
-              '[REALTIME] Thay đổi phu_luc_hop_dong: ${payload.newRecord}',
-            );
             _checkPhuLucRealtimeUpdate(payload.newRecord);
           },
         )
@@ -2148,9 +1844,6 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
           schema: 'public',
           table: 'yeu_cau_chuyen_phong',
           callback: (payload) {
-            debugPrint(
-              '[REALTIME] Thay đổi yeu_cau_chuyen_phong: ${payload.newRecord}',
-            );
             _checkChuyenPhongRealtimeUpdate(payload.newRecord);
           },
         )
@@ -2159,9 +1852,6 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
           schema: 'public',
           table: 'su_co_bao_tri',
           callback: (payload) {
-            debugPrint(
-              '[REALTIME] Thay đổi su_co_bao_tri: ${payload.newRecord}',
-            );
             _checkSuCoRealtimeUpdate(payload.newRecord);
           },
         )
@@ -2170,8 +1860,9 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
           schema: 'public',
           table: 'hop_dong',
           callback: (payload) {
-            debugPrint('[REALTIME] Thay đổi hop_dong: ${payload.newRecord}');
-            _fetchTenantData(isSilent: true);
+            if (payload.newRecord['ma_hop_dong'] == _hopDong?.maHopDong) {
+              _fetchTenantData(isSilent: true);
+            }
           },
         )
         ..onPostgresChanges(
@@ -2179,7 +1870,6 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
           schema: 'public',
           table: 'hoa_don',
           callback: (payload) {
-            debugPrint('[REALTIME] Thay đổi hoa_don: ${payload.newRecord}');
             _checkHoaDonRealtimeUpdate(payload.newRecord);
           },
         )
@@ -2188,9 +1878,6 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
           schema: 'public',
           table: 'dang_ky_khach_qua_dem',
           callback: (payload) {
-            debugPrint(
-              '[REALTIME] Thay đổi dang_ky_khach_qua_dem: ${payload.newRecord}',
-            );
             _checkKhachQuaDemRealtimeUpdate(payload.newRecord);
           },
         )
@@ -2199,7 +1886,6 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
           schema: 'public',
           table: 'thong_bao',
           callback: (payload) {
-            debugPrint('[REALTIME] Thay đổi thong_bao: ${payload.newRecord}');
             _checkBangThongBaoRealtimeUpdate(payload.newRecord);
           },
         )
@@ -2213,7 +1899,7 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
     _realtimePollTimer = Timer.periodic(const Duration(seconds: 15), (
       _,
     ) {
-      _pollCheckApprovals();
+      if (_appInForeground) _pollCheckApprovals();
     });
   }
 
@@ -2226,6 +1912,7 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
     VoidCallback? onXem,
     String? tag,
   }) {
+    if (!mounted || !_notificationScope.signedIn) return;
     if (!mounted) return;
     if (!_thongBaoUngDung) {
       debugPrint('[NOTIF] Đang tắt thông báo ứng dụng, bỏ qua: $tieuDe');
@@ -2429,9 +2116,7 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
 
   void _checkPhuLucRealtimeUpdate(Map<String, dynamic> record) {
     if (record.isEmpty || !mounted) return;
-    final maHD = _hopDong?.maHopDong ?? maHopDong;
-    final recMaHD = record['ma_hop_dong']?.toString() ?? '';
-    if (maHD.isNotEmpty && recMaHD.isNotEmpty && recMaHD != maHD) return;
+    if (!_notificationScope.ownsContract(record['ma_hop_dong'])) return;
 
     final maPhuLuc = record['ma_phu_luc']?.toString() ?? '';
     final status = record['trang_thai']?.toString() ?? '';
@@ -2478,13 +2163,6 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
             final d = DateTime.parse(ngayGiaHanDen);
             fmtNgayGiaHan =
                 '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}/${d.year}';
-          } catch (_) {}
-          try {
-            Supabase.instance.client
-                .from('hop_dong')
-                .update({'ngay_kt': ngayGiaHanDen})
-                .eq('ma_hop_dong', maHD)
-                .catchError((_) {});
           } catch (_) {}
         }
         _hienThongBaoHeThong(
@@ -2574,9 +2252,7 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
 
   void _checkChuyenPhongRealtimeUpdate(Map<String, dynamic> record) async {
     if (record.isEmpty || !mounted) return;
-    final maHD = _hopDong?.maHopDong ?? maHopDong;
-    final recMaHD = record['ma_hop_dong_ht']?.toString() ?? '';
-    if (maHD.isNotEmpty && recMaHD.isNotEmpty && recMaHD != maHD) return;
+    if (!_notificationScope.ownsContract(record['ma_hop_dong_ht'])) return;
 
     final maYeuCau = record['ma_yeu_cau']?.toString() ?? '';
     final status = record['trang_thai_tien_do']?.toString() ?? '';
@@ -2694,9 +2370,7 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
       _notifiedApprovalKeys.add(approvalKey);
       ThongBaoHelper.danhDauDaXem(approvalKey);
 
-      // 1. TỰ ĐỘNG ĐỒNG BỘ DUYỆT 1 CHẠM:
-      // Tự động sinh Phụ lục hợp đồng ĐÃ DUYỆT + Đổi phòng trong hợp đồng + Đổi trạng thái phòng
-      await _dongBoDuyetChuyenPhongTuDong(record);
+      // Web đã duyệt: tải lại hợp đồng/phòng, không ghi ngược từ dữ liệu thông báo.
       await _fetchTenantData(isSilent: true);
 
       _hienThongBaoHeThong(
@@ -2749,183 +2423,9 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
     }
   }
 
-  /// TỰ ĐỘNG ĐỒNG BỘ KHI BQL BẤM "ĐÃ DUYỆT" TRÊN BẢNG yeu_cau_chuyen_phong:
-  /// - Sinh bản ghi pháp lý trong phu_luc_hop_dong với trạng thái 'Đã duyệt'
-  /// - Cập nhật ma_phong trong bảng hop_dong
-  /// - Cập nhật trạng thái phòng cũ thành 'Trống' và phòng mới thành 'Đang thuê'
-  Future<void> _dongBoDuyetChuyenPhongTuDong(
-    Map<String, dynamic> record,
-  ) async {
-    try {
-      final db = Supabase.instance.client;
-      final maYeuCau = record['ma_yeu_cau']?.toString() ?? '';
-      final recMaHD = record['ma_hop_dong_ht']?.toString() ?? '';
-      final maPhongCu = record['ma_phong_cu']?.toString() ?? '';
-      final maPhongMoi = record['ma_phong_moi']?.toString() ?? '';
-      if (recMaHD.isEmpty || maPhongMoi.isEmpty) return;
-
-      // 0. Bỏ qua nếu hợp đồng đã chuyển sang phòng mới này rồi để tránh re-trigger và loop
-      if (_hopDong != null && _hopDong!.maPhong == maPhongMoi) {
-        debugPrint(
-          '[CHUYEN_PHONG] Hợp đồng hiện tại đã ở phòng $maPhongMoi, bỏ qua đồng bộ.',
-        );
-        return;
-      }
-      try {
-        final checkHd = await db
-            .from('hop_dong')
-            .select('ma_phong')
-            .eq('ma_hop_dong', recMaHD)
-            .maybeSingle();
-        if (checkHd != null && checkHd['ma_phong']?.toString() == maPhongMoi) {
-          debugPrint(
-            '[CHUYEN_PHONG] Hợp đồng trong DB đã ở phòng $maPhongMoi, bỏ qua đồng bộ.',
-          );
-          return;
-        }
-      } catch (_) {}
-
-      // 1. Lấy thông tin giá phòng mới
-      num giaPhongMoi = 0;
-      try {
-        final phongMoiRes = await db
-            .from('phong')
-            .select('gia_thue')
-            .eq('ma_phong', maPhongMoi)
-            .maybeSingle();
-        if (phongMoiRes != null && phongMoiRes['gia_thue'] != null) {
-          giaPhongMoi = num.tryParse(phongMoiRes['gia_thue'].toString()) ?? 0;
-        }
-      } catch (_) {}
-
-      // 2. Lấy ngày kết thúc của hợp đồng hiện tại
-      String? ngayKt;
-      try {
-        final hdRes = await db
-            .from('hop_dong')
-            .select('ngay_kt')
-            .eq('ma_hop_dong', recMaHD)
-            .maybeSingle();
-        if (hdRes != null) {
-          ngayKt = hdRes['ngay_kt']?.toString();
-        }
-      } catch (_) {}
-
-      // 3. Tự động sinh Phụ lục hợp đồng ĐÃ DUYỆT
-      final now = DateTime.now();
-      final ngayLapDateStr =
-          '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
-      final cleanHd = recMaHD.replaceAll(' ', '');
-      String maPhuLuc = 'PLCP_$cleanHd';
-      if (maPhuLuc.length > 10) {
-        maPhuLuc = maPhuLuc.substring(0, 10);
-      }
-
-      final diffDeposit = record['tien_phat_sinh'] ?? 0;
-      final noiDungPl =
-          'Phụ lục chuyển đổi phòng từ $maPhongCu sang phòng $maPhongMoi theo phiếu yêu cầu chuyển phòng $maYeuCau. Toàn bộ tiền cọc bảo lưu theo thỏa thuận.';
-
-      await db.from('phu_luc_hop_dong').upsert({
-        'ma_phu_luc': maPhuLuc,
-        'ngay_lap': ngayLapDateStr,
-        'noi_dung_dieu_chinh': noiDungPl,
-        'gia_thue_moi': giaPhongMoi,
-        'chenh_lech_tien_coc': diffDeposit,
-        'ngay_gia_han_den': ngayKt ?? ngayLapDateStr,
-        'ma_hop_dong': recMaHD,
-        'ma_phong_moi': maPhongMoi,
-        'trang_thai': 'Đã duyệt',
-      });
-      debugPrint(
-        '[CHUYEN_PHONG] Đã tự động sinh phụ lục hợp đồng ĐÃ DUYỆT: $maPhuLuc',
-      );
-
-      // 4. Cập nhật mã phòng mới và giá thuê mới vào bảng hop_dong
-      final updateHd = <String, dynamic>{'ma_phong': maPhongMoi};
-      if (giaPhongMoi > 0) {
-        updateHd['gia_thue_thoa_thuan'] = giaPhongMoi;
-      }
-      await db
-          .from('hop_dong')
-          .update(updateHd)
-          .eq('ma_hop_dong', recMaHD);
-      debugPrint(
-        '[CHUYEN_PHONG] Đã cập nhật hợp đồng $recMaHD sang phòng $maPhongMoi',
-      );
-
-      final cleanOld = maPhongCu.replaceAll(RegExp(r'[^0-9]'), '');
-      final cleanNew = maPhongMoi.replaceAll(RegExp(r'[^0-9]'), '');
-
-      // 5. Cập nhật trạng thái phòng: cũ -> Trống, mới -> Đang thuê
-      if (maPhongCu.isNotEmpty) {
-        try {
-          await db
-              .from('phong')
-              .update({'trang_thai': 'Trống'})
-              .or('ma_phong.eq.$maPhongCu,ma_phong.eq.P$cleanOld,ma_phong.eq.$cleanOld');
-        } catch (_) {}
-      }
-      try {
-        await db
-            .from('phong')
-            .update({'trang_thai': 'Đang thuê'})
-            .or('ma_phong.eq.$maPhongMoi,ma_phong.eq.P$cleanNew,ma_phong.eq.$cleanNew');
-      } catch (_) {}
-      debugPrint(
-        '[CHUYEN_PHONG] Đã cập nhật trạng thái phòng: $maPhongCu -> Trống, $maPhongMoi -> Đang thuê',
-      );
-
-      // Cập nhật ma_phong trong khach_thue
-      try {
-        final hdRow = await db
-            .from('hop_dong')
-            .select('ma_khach_dai_dien')
-            .eq('ma_hop_dong', recMaHD)
-            .maybeSingle();
-        final maKhach = hdRow?['ma_khach_dai_dien']?.toString();
-        if (maKhach != null && maKhach.isNotEmpty) {
-          await db
-              .from('khach_thue')
-              .update({'ma_phong': maPhongMoi})
-              .eq('ma_khach', maKhach);
-        } else {
-          await db
-              .from('khach_thue')
-              .update({'ma_phong': maPhongMoi})
-              .or('ma_phong.eq.$maPhongCu,ma_phong.eq.P$cleanOld,ma_phong.eq.$cleanOld');
-        }
-      } catch (_) {}
-
-      // 6. Cập nhật biên bản kiểm tra phòng -> Đã xác nhận
-      try {
-        await db
-            .from('bien_ban_kiem_tra_phong')
-            .update({'trang_thai': 'Đã xác nhận'})
-            .eq('ma_yeu_cau', maYeuCau);
-      } catch (_) {}
-
-      // 7. Ghi chú: Không tự sinh hóa đơn tiền phòng khi chuyển phòng trong tháng
-      // vì tiền phòng kỳ hiện tại đã được thanh toán. Hóa đơn mới sẽ chỉ hiển thị
-      // khi đến chu kỳ lập hóa đơn định kỳ hàng tháng tiếp theo do BQL gửi.
-      debugPrint(
-        '[CHUYEN_PHONG] Chuyển phòng thành công sang $maPhongMoi. Không can thiệp hóa đơn kỳ hiện tại.',
-      );
-    } catch (e) {
-      debugPrint('[CHUYEN_PHONG] Lỗi tự động sinh phụ lục và đổi phòng: ');
-    }
-  }
-
   void _checkSuCoRealtimeUpdate(Map<String, dynamic> record) {
     if (record.isEmpty || !mounted) return;
-    final mPhong = maPhong.replaceAll('P.', '').replaceAll('P', '').trim();
-    final recMaPhong =
-        record['ma_phong']
-            ?.toString()
-            .replaceAll('P.', '')
-            .replaceAll('P', '')
-            .trim() ??
-        '';
-    if (recMaPhong.isNotEmpty && recMaPhong != mPhong) return;
+    if (!_notificationScope.ownsRoom(record['ma_phong'])) return;
 
     final maSuCo = record['ma_su_co']?.toString() ?? '';
     final status = record['trang_thai']?.toString() ?? '';
@@ -2965,9 +2465,7 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
 
   void _checkHoaDonRealtimeUpdate(Map<String, dynamic> record) {
     if (record.isEmpty || !mounted) return;
-    final maHD = _hopDong?.maHopDong ?? maHopDong;
-    final recMaHD = record['ma_hop_dong']?.toString() ?? '';
-    if (maHD.isNotEmpty && recMaHD.isNotEmpty && recMaHD != maHD) return;
+    if (!_notificationScope.ownsContract(record['ma_hop_dong'])) return;
 
     final maHoaDon = record['ma_hoa_don']?.toString() ?? '';
     final status = record['trang_thai']?.toString() ?? '';
@@ -3039,6 +2537,7 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
               context,
               MaterialPageRoute(
                 builder: (_) => PaymentCompletedScreen(
+                  recordReceiptOnOpen: false,
                   hoaDon: _hoaDonMoiNhat!,
                   tenPhong: roomDisplay,
                   bankName: 'MB Bank (Quân Đội)',
@@ -3055,16 +2554,7 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
 
   void _checkKhachQuaDemRealtimeUpdate(Map<String, dynamic> record) {
     if (record.isEmpty || !mounted) return;
-    final mPhong = maPhong.replaceAll('P.', '').replaceAll('P', '').trim();
-    final recMaPhong =
-        record['ma_phong']
-            ?.toString()
-            .replaceAll('P.', '')
-            .replaceAll('P', '')
-            .trim() ??
-        '';
-    if (mPhong.isNotEmpty && recMaPhong.isNotEmpty && recMaPhong != mPhong)
-      return;
+    if (!_notificationScope.ownsRoom(record['ma_phong'])) return;
 
     final maDangKy = record['ma_dang_ky']?.toString() ?? '';
     final status = record['trang_thai']?.toString() ?? '';
@@ -3199,13 +2689,33 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
     );
   }
 
-  Future<void> _pollCheckApprovals() async {
-    if (!mounted || _isPollingApprovals) return;
-    final maHD = _hopDong?.maHopDong ?? maHopDong;
-    if (maHD.isEmpty) return;
+  Future<void> _refreshContractIfChanged() async {
+    final user = AuthService.currentUser;
+    final row = await findTenantContract(Supabase.instance.client, user);
+    if (!mounted || AuthService.currentUser?.maTaiKhoan != user?.maTaiKhoan) return;
+    final current = _hopDong;
+    final latest = row == null ? null : HopDongModel.fromJson(row);
+    if (current == null || latest == null ||
+        current.maHopDong != latest.maHopDong || current.maPhong != latest.maPhong ||
+        current.giaThueThaoThuan != latest.giaThueThaoThuan ||
+        current.tienDatCoc != latest.tienDatCoc || current.ngayKt != latest.ngayKt ||
+        current.trangThai != latest.trangThai || current.chuKyBenA != latest.chuKyBenA ||
+        current.chuKyBenB != latest.chuKyBenB) {
+      await _fetchTenantData(isSilent: true);
+    }
+  }
 
+  Future<void> _pollCheckApprovals() async {
+    if (!mounted || !_appInForeground || _isPollingApprovals) return;
     _isPollingApprovals = true;
     try {
+      await _refreshContractIfChanged();
+      if (!mounted) return;
+      final scope = _notificationScope;
+      bool current() => mounted && scope.signedIn && scope.identity == _notificationScope.identity;
+      if (!current()) return;
+      final maHD = scope.contractId;
+      if (maHD.isEmpty) return;
       final db = Supabase.instance.client;
 
       // 1. Kiểm tra phụ lục mới nhất
@@ -3216,6 +2726,7 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
           .order('ngay_lap', ascending: false)
           .limit(1);
 
+      if (!current()) return;
       if (phuLucRes.isNotEmpty) {
         final row = phuLucRes.first;
         final st = row['trang_thai']?.toString() ?? '';
@@ -3232,14 +2743,15 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
       }
 
       // 2. Kiểm tra yêu cầu chuyển phòng
-      final activeRoom = _hopDong?.maPhong ?? widget.roomNumber ?? 'P203';
+      final activeRoom = scope.roomId;
       final yccpRes = await db
           .from('yeu_cau_chuyen_phong')
           .select()
-          .or('ma_hop_dong_ht.eq.$maHD,ma_phong_cu.eq.$activeRoom')
+          .eq('ma_hop_dong_ht', maHD)
           .order('ngay_tao', ascending: false)
           .limit(1);
 
+      if (!current()) return;
       if (yccpRes.isNotEmpty) {
         final row = yccpRes.first;
         final st = row['trang_thai_tien_do']?.toString() ?? '';
@@ -3258,13 +2770,14 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
       // _dongBoDanhSachThongBao(); // Tranh goi lien tuc moi 2.5s khi polling
 
       // 3. Kiểm tra sự cố bảo trì
-      final mPhong = _hopDong?.maPhong ?? widget.roomNumber ?? 'P203';
+      final mPhong = scope.roomId;
       final suCoRes = await db
           .from('su_co_bao_tri')
           .select()
           .eq('ma_phong', mPhong)
           .order('ngay_bao_cao', ascending: false);
 
+      if (!current()) return;
       if (suCoRes.isNotEmpty) {
         for (final row in suCoRes) {
           final id = row['ma_su_co']?.toString() ?? '';
@@ -3304,16 +2817,14 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
       }
 
       // 5. Kiểm tra đăng ký khách qua đêm từ BQL
-      final pDigits = activeRoom.replaceAll(RegExp(r'[^0-9]'), '');
       final guestRes = await db
           .from('dang_ky_khach_qua_dem')
           .select()
-          .or(
-            'ma_phong.eq.P$pDigits,ma_phong.eq.$pDigits,ma_phong.eq.$activeRoom',
-          )
+          .eq('ma_phong', activeRoom)
           .order('tu_ngay', ascending: false)
           .limit(3);
 
+      if (!current()) return;
       if (guestRes.isNotEmpty) {
         for (final row in guestRes) {
           final id = row['ma_dang_ky']?.toString() ?? '';
@@ -3333,11 +2844,8 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
 
       // 6. Kiểm tra thông báo mới từ bảng thong_bao
       try {
-        final tbRes = await db
-            .from('thong_bao')
-            .select()
-            .order('ngay_tao', ascending: false)
-            .limit(5);
+        final tbRes = await loadTenantNotifications(db, scope, limit: 5);
+        if (!current()) return;
 
         for (final row in (tbRes as List)) {
           if (!_isThongBaoDanhChoToi(row)) continue;
@@ -5038,20 +4546,7 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
                 iconBg: const Color(0xFFFEE2E2),
                 title: 'Báo sự cố',
                 subtitle: 'Điện nước, điều hòa',
-                onTap: () async {
-                  final curRoom = _hopDong?.maPhong ?? widget.roomNumber ?? 'P203';
-                  await Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => ManHinhBaoSuCo(
-                        tenPhong: _phong?.tenHienThi ?? 'Phòng $curRoom',
-                        toaNha: _phong?.toaNha ?? 'Kiêu Giang House',
-                        maPhong: curRoom,
-                      ),
-                    ),
-                  );
-                  _fetchTenantData();
-                },
+                onTap: _openIncidentReport,
               ),
             ),
             const SizedBox(width: 12),
@@ -7539,19 +7034,7 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
               ),
               const SizedBox(width: 8),
               ElevatedButton.icon(
-                onPressed: () async {
-                  await Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => ManHinhBaoSuCo(
-                        tenPhong: _phong?.tenHienThi ?? 'Phòng $maPhong',
-                        toaNha: _phong?.toaNha ?? 'Kiêu Giang 1',
-                        maPhong: maPhong,
-                      ),
-                    ),
-                  );
-                  _fetchTenantData();
-                },
+                onPressed: _openIncidentReport,
                 icon: const Icon(Icons.add_rounded, size: 18),
                 label: const Text(
                   'Báo sự cố mới',
@@ -8895,25 +8378,7 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
                       : null,
                   badgeColor: const Color(0xFFD97706),
                   subtitle: '$maHdDisplay • Hết hạn: $hanHopDongDisplay',
-                  onTap: () {
-                    if (_hopDong != null) {
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => ContractDetailScreen(
-                            maHopDong: _hopDong!.maHopDong,
-                          ),
-                        ),
-                      ).then((_) => _fetchTenantData());
-                    } else {
-                      ThongBaoHelper.hienToast(
-                        context,
-                        tieuDe: 'Chưa có hợp đồng',
-                        noiDung: 'Chưa có thông tin hợp đồng của bạn.',
-                        type: ThongBaoType.canhBao,
-                      );
-                    }
-                  },
+                  onTap: _showContractModal,
                 ),
                 const Divider(height: 1, indent: 56, color: Color(0xFFF1F5F9)),
 
@@ -9046,20 +8511,7 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
                   iconBg: const Color(0xFFE0F2FE),
                   title: 'Báo hỏng',
                   subtitle: 'Kỹ thuật',
-                  onTap: () {
-                    final curRoom =
-                        _hopDong?.maPhong ?? widget.roomNumber ?? 'P203';
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) => ManHinhBaoSuCo(
-                          tenPhong: _phong?.tenHienThi ?? 'Phòng $curRoom',
-                          toaNha: _phong?.toaNha ?? 'Kiêu Giang 2',
-                          maPhong: curRoom,
-                        ),
-                      ),
-                    ).then((_) => _fetchTenantData());
-                  },
+                  onTap: _openIncidentReport,
                 ),
               ),
               const SizedBox(width: 10),
@@ -9072,21 +8524,7 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
                   iconBg: const Color(0xFFE0F2FE),
                   title: 'Điện nước',
                   subtitle: 'Chốt số',
-                  onTap: () async {
-                    final curRoom =
-                        _hopDong?.maPhong ?? widget.roomNumber ?? 'P203';
-                    await Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) => MeterReadingScreen(
-                          maPhong: curRoom,
-                          tenPhong: _phong?.tenHienThi ?? 'Phòng $curRoom',
-                          maHopDong: maHopDong,
-                        ),
-                      ),
-                    );
-                    _fetchTenantData(isSilent: true);
-                  },
+                  onTap: _showMeterReadingModal,
                 ),
               ),
             ],
@@ -11484,32 +10922,10 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
   }
 
   void _showMeterReadingModal() async {
-    // Xác định kỳ tháng hiện tại
-    final now = DateTime.now();
-    final kyThang = '${now.month}/${now.year}';
-    final tenPhong =
-        _phong?.tenHienThi ??
-        (widget.roomNumber != null && widget.roomNumber!.isNotEmpty
-            ? 'Phòng ${widget.roomNumber}'
-            : 'Phòng 203');
-    final pCode =
-        _hopDong?.maPhong ??
-        (widget.roomNumber != null && widget.roomNumber!.isNotEmpty
-            ? 'P${widget.roomNumber}'
-            : 'P203');
-
-    await Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (_) => MeterReadingScreen(
-          maPhong: pCode,
-          tenPhong: tenPhong,
-          kyThang: kyThang,
-          maHopDong: _hopDong?.maHopDong ?? 'HD001',
-        ),
-      ),
-    );
-    _fetchTenantData(isSilent: true);
+    await Navigator.push(context, MaterialPageRoute(builder: (_) => MeterReadingScreen(
+      maHopDong: _hopDong?.maHopDong ?? '',
+    )));
+    if (mounted) _fetchTenantData(isSilent: true);
   }
 
   void _showExtendContractHistoryModal() {
@@ -13480,7 +12896,7 @@ class _TenantHomeScreenState extends State<TenantHomeScreen>
       context,
       MaterialPageRoute(
         builder: (_) => ContractDetailScreen(
-          maHopDong: maHopDong.isNotEmpty ? maHopDong : 'HD001',
+          maHopDong: _hopDong?.maHopDong ?? '',
         ),
       ),
     ).then((_) => _fetchTenantData());

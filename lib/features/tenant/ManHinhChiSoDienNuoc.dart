@@ -1,3 +1,6 @@
+import 'package:nhatro_kieugiang/core/services/DichVuHopDong.dart';
+import 'package:nhatro_kieugiang/core/services/DichVuXacThuc.dart';
+import 'package:nhatro_kieugiang/core/utils/ThongBaoLoi.dart';
 import 'dart:convert';
 import 'package:nhatro_kieugiang/data/models/MoHinhGiaDienNuoc.dart';
 import 'package:flutter/foundation.dart';
@@ -65,10 +68,10 @@ class MeterReadingScreen extends StatefulWidget {
 
   const MeterReadingScreen({
     super.key,
-    this.maPhong = 'P302',
+    this.maPhong = '',
     this.tenPhong = 'Phòng 302',
     this.kyThang = '10/2026',
-    this.maHopDong = 'HD001',
+    this.maHopDong = '',
   });
 
   @override
@@ -96,11 +99,20 @@ class _MeterReadingScreenState extends State<MeterReadingScreen>
 
   // Dữ liệu tải từ Supabase
   bool _isLoading = true;
-  double _chiSoDienTruoc = 210.0;
-  double _chiSoNuocTruoc = 36.0;
+  double _chiSoDienTruoc = 0;
+  double _chiSoNuocTruoc = 0;
   double _donGiaDien = 0;
   double _donGiaNuoc = 0;
   String? _loiTaiDuLieu;
+  String _contractId = '', _roomId = '', _roomName = '';
+  String? _loadedAccount;
+  bool _ratesReady = false, _hasElectricity = false, _hasWater = false;
+  bool _hasApprovedPeriod = false;
+  String get _currentPeriod {
+    final now = DateTime.now();
+    return '${now.month.toString().padLeft(2, '0')}/${now.year}';
+  }
+
   String _maCongTo = '#CTO-P302';
   String _maDongHo = '#DHN-P302';
 
@@ -159,32 +171,33 @@ class _MeterReadingScreenState extends State<MeterReadingScreen>
     try {
       final db = Supabase.instance.client;
 
-      // Lấy đơn giá đã chốt của đúng hợp đồng, không đọc bảng dịch vụ.
-      final cleanHd = widget.maHopDong.trim().replaceAll(' ', '');
-      if (cleanHd.isEmpty) throw StateError('Thiếu mã hợp đồng');
-      final contract = await db
-          .from('hop_dong')
-          .select('don_gia_dien, don_gia_nuoc')
-          .eq('ma_hop_dong', cleanHd)
-          .maybeSingle();
-      final rates = GiaDienNuocHopDong.fromJson(contract ?? {});
-      if (!rates.daXacNhan) {
-        if (mounted)
-          setState(() {
-            _loiTaiDuLieu =
-                'Hợp đồng chưa có đơn giá điện, nước được xác nhận. Vui lòng liên hệ ban quản lý.';
-            _isLoading = false;
-          });
-        return;
+      final user = AuthService.currentUser;
+      _loadedAccount = user?.maTaiKhoan;
+      final contract = await findTenantContract(db, user, requestedId: widget.maHopDong);
+      if (contract == null) {
+        throw const UserMessageException('Bạn chưa có hợp đồng nhận phòng. Vui lòng liên hệ ban quản lý.');
       }
-      _donGiaDien = rates.donGiaDien!;
-      _donGiaNuoc = rates.donGiaNuoc!;
+      if (!mounted || AuthService.currentUser?.maTaiKhoan != _loadedAccount) return;
+      final cleanHd = contract['ma_hop_dong'].toString();
+      _contractId = cleanHd;
+      _roomId = contract['ma_phong']?.toString().trim() ?? '';
+      if (_roomId.isEmpty) {
+        throw const UserMessageException('Hợp đồng chưa có thông tin phòng. Vui lòng liên hệ ban quản lý.');
+      }
+      _roomName = 'Phòng $_roomId';
+      final rates = GiaDienNuocHopDong.fromJson(contract);
+      _ratesReady = rates.daXacNhan;
+      _donGiaDien = rates.donGiaDien ?? 0;
+      _donGiaNuoc = rates.donGiaNuoc ?? 0;
+      _hasElectricity = false;
+      _hasWater = false;
+      _hasApprovedPeriod = false;
 
       final now = DateTime.now();
       final thang = now.month.toString().padLeft(2, '0');
       final nam = now.year.toString();
       final thangNam = '$thang/$nam';
-      final cleanPhong = widget.maPhong.replaceAll(RegExp(r'[^a-zA-Z0-9]'), '');
+      final cleanPhong = _roomId.replaceAll(RegExp(r'[^a-zA-Z0-9]'), '');
       final pPart = cleanPhong.length > 5
           ? cleanPhong.substring(cleanPhong.length - 5)
           : cleanPhong;
@@ -207,9 +220,9 @@ class _MeterReadingScreenState extends State<MeterReadingScreen>
           final code = pl['ma_phu_luc']?.toString() ?? '';
           if (pMoi.isNotEmpty || code.startsWith('PLCP')) {
             if (pMoi.trim().toLowerCase() ==
-                    widget.maPhong.trim().toLowerCase() ||
+                    _roomId.trim().toLowerCase() ||
                 pMoi.replaceAll(RegExp(r'[^0-9]'), '') ==
-                    widget.maPhong.replaceAll(RegExp(r'[^0-9]'), '')) {
+                    _roomId.replaceAll(RegExp(r'[^0-9]'), '')) {
               final nl = pl['ngay_lap']?.toString();
               if (nl != null && nl.isNotEmpty) {
                 ngayChuyenPhong = DateTime.tryParse(nl);
@@ -227,10 +240,10 @@ class _MeterReadingScreenState extends State<MeterReadingScreen>
       double? phongChiSoNuoc;
       DateTime? phongNgayCapNhat;
       try {
-        final cleanMaPhong = widget.maPhong.trim();
+        final cleanMaPhong = _roomId.trim();
         var phongRow = await db
             .from('phong')
-            .select('chi_so_dien, chi_so_nuoc, ngay_cap_nhat_chi_so')
+            .select('chi_so_dien, chi_so_nuoc, ngay_cap_nhat_chi_so, ten_hien_thi')
             .eq('ma_phong', cleanMaPhong)
             .maybeSingle();
 
@@ -239,7 +252,7 @@ class _MeterReadingScreenState extends State<MeterReadingScreen>
           if (pNum.isNotEmpty) {
             final listAlt = await db
                 .from('phong')
-                .select('chi_so_dien, chi_so_nuoc, ngay_cap_nhat_chi_so')
+                .select('chi_so_dien, chi_so_nuoc, ngay_cap_nhat_chi_so, ten_hien_thi')
                 .or('ma_phong.eq.P$pNum,ma_phong.eq.$pNum');
             if ((listAlt as List).isNotEmpty) {
               phongRow = listAlt.first;
@@ -248,6 +261,7 @@ class _MeterReadingScreenState extends State<MeterReadingScreen>
         }
 
         if (phongRow != null) {
+          _roomName = phongRow['ten_hien_thi']?.toString() ?? _roomName;
           phongChiSoDien = double.tryParse(
             phongRow['chi_so_dien']?.toString() ?? '',
           );
@@ -265,6 +279,7 @@ class _MeterReadingScreenState extends State<MeterReadingScreen>
         }
       } catch (e) {
         debugPrint('Lỗi tải chỉ số từ bảng phong: $e');
+        rethrow;
       }
 
       // 2. Tải chỉ số từ bảng chi_so_dien_nuoc thực tế trên Supabase!
@@ -277,6 +292,8 @@ class _MeterReadingScreenState extends State<MeterReadingScreen>
               .eq('ma_hop_dong', cleanHd);
           list = List<Map<String, dynamic>>.from(chiSoList as List);
         } catch (_) {}
+
+        _hasApprovedPeriod = list.any((row) => row['ma_hop_dong']?.toString() == cleanHd && row['trang_thai_duyet'] == 'Đã duyệt');
 
         // Sắp xếp các kỳ theo thứ tự tháng/năm mới nhất lên đầu
         int parseThangNam(String? tn) {
@@ -345,6 +362,8 @@ class _MeterReadingScreenState extends State<MeterReadingScreen>
                 : nuocMoi.toString();
           }
 
+          _hasElectricity = recordKyNay['chi_so_dien_cu'] != null || phongChiSoDien != null;
+          _hasWater = recordKyNay['chi_so_nuoc_cu'] != null || phongChiSoNuoc != null;
           _chiSoDienTruoc =
               double.tryParse(
                 recordKyNay['chi_so_dien_cu']?.toString() ?? '',
@@ -402,11 +421,15 @@ class _MeterReadingScreenState extends State<MeterReadingScreen>
 
           // Chỉ số chính thức do quản trị duyệt và cập nhật vào phòng.
           // Khi phòng chưa có số, chỉ dùng kỳ trước đã được duyệt làm dự phòng.
+          _hasElectricity = phongChiSoDien != null || prevKy?['chi_so_dien_moi'] != null || prevKy?['chi_so_dien_cu'] != null;
+          _hasWater = phongChiSoNuoc != null || prevKy?['chi_so_nuoc_moi'] != null || prevKy?['chi_so_nuoc_cu'] != null;
           _chiSoDienTruoc = phongChiSoDien ?? prevDien;
           _chiSoNuocTruoc = phongChiSoNuoc ?? prevNuoc;
         }
       } catch (e) {
         debugPrint('Lỗi tải bảng chi_so_dien_nuoc: $e');
+        _hasElectricity = phongChiSoDien != null;
+        _hasWater = phongChiSoNuoc != null;
         _chiSoDienTruoc = (phongChiSoDien != null && phongChiSoDien > 0)
             ? phongChiSoDien
             : 0.0;
@@ -415,8 +438,8 @@ class _MeterReadingScreenState extends State<MeterReadingScreen>
             : 0.0;
       }
 
-      _maCongTo = '#CTO-${widget.maPhong}';
-      _maDongHo = '#DHN-${widget.maPhong}';
+      _maCongTo = '#CTO-${_roomId}';
+      _maDongHo = '#DHN-${_roomId}';
 
       if (mounted) {
         setState(() {
@@ -429,7 +452,7 @@ class _MeterReadingScreenState extends State<MeterReadingScreen>
         setState(() {
           _isLoading = false;
           _loiTaiDuLieu =
-              'Chưa thể tải chỉ số và đơn giá hợp đồng. Vui lòng kiểm tra mạng và thử lại.';
+              e is ContractAccessException ? e.message : userErrorMessage(e, fallback: 'Chưa thể tải chỉ số bàn giao. Vui lòng kiểm tra mạng và thử lại.');
         });
       }
     }
@@ -442,9 +465,9 @@ class _MeterReadingScreenState extends State<MeterReadingScreen>
       double.tryParse(_nuocController.text.replaceAll(',', '.')) ?? 0;
 
   ChiSoDienNuocModel get _model => ChiSoDienNuocModel(
-    maPhong: widget.maPhong,
-    tenPhong: widget.tenPhong,
-    kyThang: widget.kyThang,
+    maPhong: _roomId,
+    tenPhong: _roomName,
+    kyThang: _currentPeriod,
     ngayChot: DateTime.now(),
     maCongToDien: _maCongTo,
     chiSoDienTruoc: _chiSoDienTruoc,
@@ -465,6 +488,7 @@ class _MeterReadingScreenState extends State<MeterReadingScreen>
       _nuocController.text.trim().isNotEmpty && _nuocMoi >= _chiSoNuocTruoc;
 
   bool get _canProceed {
+    if (!_ratesReady || !_hasElectricity || !_hasWater) return false;
     // 1. Phải nhập đủ cả 2 chỉ số
     if (_dienController.text.trim().isEmpty ||
         _nuocController.text.trim().isEmpty) {
@@ -610,6 +634,10 @@ class _MeterReadingScreenState extends State<MeterReadingScreen>
 
   void _showError() {
     String msg = '';
+    if (!_ratesReady || !_hasElectricity || !_hasWater) {
+      ThongBaoHelper.hienToast(context, noiDung: 'Ban quản lý cần xác nhận chỉ số bàn giao và đơn giá trước khi chốt kỳ điện nước.', type: ThongBaoType.thongTin);
+      return;
+    }
     if (_bytesDien == null || _bytesNuoc == null) {
       msg =
           'Vui lòng chụp ảnh minh chứng cả Công tơ Điện và Đồng hồ Nước để đối soát.';
@@ -632,6 +660,10 @@ class _MeterReadingScreenState extends State<MeterReadingScreen>
 
   // ── LƯU THỰC TẾ VÀO SUPABASE BẢNG chi_so_dien_nuoc ─────────
   Future<void> _submitReading() async {
+    if (!_ratesReady || !_hasElectricity || !_hasWater || AuthService.currentUser?.maTaiKhoan != _loadedAccount) {
+      _showError();
+      return;
+    }
     final now = DateTime.now();
     _thoiGianGui =
         '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
@@ -642,9 +674,9 @@ class _MeterReadingScreenState extends State<MeterReadingScreen>
       final nam = now.year.toString();
       final thangNam = '$thang/$nam';
 
-      final cleanHd = widget.maHopDong.trim().replaceAll(' ', '');
+      final cleanHd = _contractId;
       if (cleanHd.isEmpty) throw StateError('Thiếu mã hợp đồng');
-      final cleanPhong = widget.maPhong.replaceAll(RegExp(r'[^a-zA-Z0-9]'), '');
+      final cleanPhong = _roomId.replaceAll(RegExp(r'[^a-zA-Z0-9]'), '');
       final pPart = cleanPhong.length > 5
           ? cleanPhong.substring(cleanPhong.length - 5)
           : cleanPhong;
@@ -1147,11 +1179,47 @@ class _MeterReadingScreenState extends State<MeterReadingScreen>
                   ),
                 ),
               )
+            : !_ratesReady || !_hasElectricity || !_hasWater
+            ? Column(children: [
+                _buildAppBar('Chỉ số điện nước', step: 1, total: 3),
+                Expanded(child: SingleChildScrollView(padding: const EdgeInsets.all(16), child: _buildHandoverReadings())),
+              ])
             : SlideTransition(
                 position: _slideAnimation,
                 child: _buildCurrentStep(),
               ),
       ),
+    );
+  }
+
+  Widget _buildHandoverReadings() {
+    String value(bool recorded, double reading, String unit) => recorded
+        ? '${reading.toStringAsFixed(reading % 1 == 0 ? 0 : 1)} $unit'
+        : 'Chưa ghi nhận';
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14), border: Border.all(color: const Color(0xFFE2E8F0))),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(_hasApprovedPeriod ? 'Mốc chỉ số đã duyệt' : 'Chỉ số bàn giao', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 17)),
+        const SizedBox(height: 8),
+        Text(_roomName),
+        const SizedBox(height: 12),
+        Text('Điện: ${value(_hasElectricity, _chiSoDienTruoc, 'kWh')}', key: const ValueKey('handover-electricity')),
+        const SizedBox(height: 8),
+        Text('Nước: ${value(_hasWater, _chiSoNuocTruoc, 'm³')}', key: const ValueKey('handover-water')),
+        const SizedBox(height: 12),
+        if (!_hasApprovedPeriod)
+          const Text('Khi nhận phòng, bạn thanh toán tiền cọc và tháng tiền nhà đầu tiên. Điện, nước tính theo lượng sử dụng và thu ở kỳ sau.'),
+        if (!_hasElectricity || !_hasWater) ...[
+          const SizedBox(height: 12),
+          const Text('Ban quản lý chưa ghi đủ chỉ số bàn giao. Vui lòng liên hệ để xác nhận mốc trước khi chốt kỳ đầu.'),
+        ],
+        if (!_ratesReady) ...[
+          const SizedBox(height: 12),
+          const Text('Đơn giá điện, nước đang chờ ban quản lý xác nhận. Bạn vẫn có thể xem chỉ số bàn giao.'),
+        ],
+      ]),
     );
   }
 
@@ -1182,6 +1250,10 @@ class _MeterReadingScreenState extends State<MeterReadingScreen>
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                if (!_hasApprovedPeriod) ...[
+                  _buildHandoverReadings(),
+                  const SizedBox(height: 16),
+                ],
                 // Banner thông tin kỳ chốt số
                 _buildKyBanner(),
                 const SizedBox(height: 16),
@@ -1386,7 +1458,7 @@ class _MeterReadingScreenState extends State<MeterReadingScreen>
                 border: Border.all(color: const Color(0xFFE2E8F0)),
               ),
               child: Text(
-                widget.tenPhong,
+                _roomName,
                 style: const TextStyle(
                   fontSize: 11,
                   fontWeight: FontWeight.w600,
@@ -2680,7 +2752,7 @@ class _MeterReadingScreenState extends State<MeterReadingScreen>
                               borderRadius: BorderRadius.circular(8),
                             ),
                             child: Text(
-                              widget.tenPhong,
+                              _roomName,
                               style: const TextStyle(
                                 color: Colors.white,
                                 fontSize: 12,
@@ -2719,7 +2791,7 @@ class _MeterReadingScreenState extends State<MeterReadingScreen>
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        'Kỳ thanh toán ${widget.kyThang}',
+                        'Kỳ thanh toán ${_currentPeriod}',
                         style: const TextStyle(
                           color: Colors.white70,
                           fontSize: 13,
@@ -3348,7 +3420,7 @@ class _MeterReadingScreenState extends State<MeterReadingScreen>
                               borderRadius: BorderRadius.circular(8),
                             ),
                             child: Text(
-                              widget.tenPhong,
+                              _roomName,
                               style: const TextStyle(
                                 color: Colors.white,
                                 fontSize: 12,
@@ -3414,7 +3486,7 @@ class _MeterReadingScreenState extends State<MeterReadingScreen>
                       ),
                       const SizedBox(height: 6),
                       Text(
-                        'Chỉ số điện & nước tháng ${widget.kyThang} của ${widget.tenPhong}\n'
+                        'Chỉ số điện & nước tháng ${_currentPeriod} của ${_roomName}\n'
                         'đã được gửi đến Ban Quản Lý Kiêu Giang.\n'
                         'Vui lòng chờ BQL đối soát và chốt hóa đơn chính thức.',
                         style: const TextStyle(
@@ -3730,7 +3802,7 @@ class _MeterReadingScreenState extends State<MeterReadingScreen>
                   ),
                 ),
                 Text(
-                  widget.tenPhong,
+                  _roomName,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(

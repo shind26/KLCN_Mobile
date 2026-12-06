@@ -49,12 +49,9 @@ class _ContractDetailScreenState extends State<_TenantContractDetails> {
   static const _bg = Color(0xFFF8FAFC);
   static const _textDark = Color(0xFF0F172A);
 
-  // Đường dẫn chữ ký số mặc định của Bên A (Chủ trọ / Ban Quản Lý)
-  static const String _defaultChuKyBenAAsset =
-      'assets/images/chuky_ben_a_mac_dinh.png';
-
   bool _isLoading = true;
   String? _errorMessage;
+  bool _isExportingPdf = false;
 
   HopDongModel? _hopDong;
   GiaDienNuocHopDong get _giaDienNuoc =>
@@ -312,146 +309,6 @@ class _ContractDetailScreenState extends State<_TenantContractDetails> {
       {
         final validContractMap = Map<String, dynamic>.from(contractData);
 
-        // TỰ ĐỘNG ĐỒNG BỘ NẾU CÓ PHỤ LỤC / YÊU CẦU CHUYỂN PHÒNG ĐÃ DUYỆT
-        try {
-          final maHd = validContractMap['ma_hop_dong']?.toString() ?? '';
-          if (maHd.isNotEmpty) {
-            String? newRoomCode;
-            num? newRentPrice;
-
-            // 1. Quét phụ lục hợp đồng đã duyệt cho hợp đồng này
-            try {
-              final plRows = await db
-                  .from('phu_luc_hop_dong')
-                  .select()
-                  .eq('ma_hop_dong', maHd);
-
-              for (final pl in (plRows as List)) {
-                final plMap = Map<String, dynamic>.from(pl as Map);
-                final tt = (plMap['trang_thai']?.toString() ?? '')
-                    .toLowerCase()
-                    .trim();
-                final isApproved =
-                    !tt.contains('chờ') &&
-                    !tt.contains('cho') &&
-                    (tt.contains('đã duyệt') ||
-                        tt.contains('da duyet') ||
-                        tt.contains('hoàn tất') ||
-                        tt.contains('hoan tat') ||
-                        tt == 'approved');
-                final maPl =
-                    plMap['ma_phu_luc']?.toString().toUpperCase() ?? '';
-                final noiDung = plMap['noi_dung_dieu_chinh']?.toString() ?? '';
-                final isPlChuyenPhong =
-                    maPl.startsWith('PLCP') ||
-                    noiDung.toLowerCase().contains('chuyển') ||
-                    (plMap['ma_phong_moi']?.toString() ?? '').isNotEmpty;
-
-                if (isApproved && isPlChuyenPhong) {
-                  String? rCode = plMap['ma_phong_moi']?.toString().trim();
-                  if (rCode == null || rCode.isEmpty) {
-                    final m = RegExp(
-                      r'sang\s+(?:phòng\s+)?(P?\d+)',
-                      caseSensitive: false,
-                    ).firstMatch(noiDung);
-                    if (m != null) {
-                      rCode = m.group(1)?.trim();
-                    }
-                  }
-                  if (rCode != null && rCode.isNotEmpty) {
-                    newRoomCode = rCode;
-                    final g = plMap['gia_thue_moi'];
-                    if (g != null) {
-                      newRentPrice = num.tryParse(g.toString());
-                    }
-                    break;
-                  }
-                }
-              }
-            } catch (ePl) {
-              debugPrint('[AUTO_SYNC] Lỗi quét phu_luc_hop_dong: $ePl');
-            }
-
-            // 2. Fallback: Quét yeu_cau_chuyen_phong
-            if (newRoomCode == null || newRoomCode.isEmpty) {
-              try {
-                final yccpRows = await db
-                    .from('yeu_cau_chuyen_phong')
-                    .select()
-                    .eq('ma_hop_dong_ht', maHd);
-
-                for (final yc in (yccpRows as List)) {
-                  final ycMap = Map<String, dynamic>.from(yc as Map);
-                  final tt = (ycMap['trang_thai_tien_do']?.toString() ?? '')
-                      .toLowerCase()
-                      .trim();
-                  final isApproved =
-                      !tt.contains('chờ') &&
-                      !tt.contains('cho') &&
-                      (tt.contains('đã duyệt') ||
-                          tt.contains('da duyet') ||
-                          tt.contains('hoàn tất') ||
-                          tt.contains('hoan tat') ||
-                          tt == 'approved');
-                  final rCode = ycMap['ma_phong_moi']?.toString().trim();
-                  if (isApproved && rCode != null && rCode.isNotEmpty) {
-                    newRoomCode = rCode;
-                    break;
-                  }
-                }
-              } catch (eYc) {
-                debugPrint('[AUTO_SYNC] Lỗi quét yeu_cau_chuyen_phong: $eYc');
-              }
-            }
-
-            if (!stillCurrent()) return;
-            if (newRoomCode != null && newRoomCode.isNotEmpty) {
-              final oldRoom = validContractMap['ma_phong']?.toString() ?? '';
-              if (newRoomCode != oldRoom) {
-                validContractMap['ma_phong'] = newRoomCode;
-                final updateMap = <String, dynamic>{'ma_phong': newRoomCode};
-                if (newRentPrice != null && newRentPrice > 0) {
-                  validContractMap['gia_thue_thoa_thuan'] = newRentPrice;
-                  updateMap['gia_thue_thoa_thuan'] = newRentPrice;
-                }
-                try {
-                  await db
-                      .from('hop_dong')
-                      .update(updateMap)
-                      .eq('ma_hop_dong', maHd);
-
-                  final cleanOld = oldRoom.replaceAll(RegExp(r'[^0-9]'), '');
-                  final cleanNew = newRoomCode.replaceAll(
-                    RegExp(r'[^0-9]'),
-                    '',
-                  );
-
-                  if (oldRoom.isNotEmpty) {
-                    try {
-                      await db
-                          .from('phong')
-                          .update({'trang_thai': 'Trống'})
-                          .or(
-                            'ma_phong.eq.$oldRoom,ma_phong.eq.P$cleanOld,ma_phong.eq.$cleanOld',
-                          );
-                    } catch (_) {}
-                  }
-                  try {
-                    await db
-                        .from('phong')
-                        .update({'trang_thai': 'Đang thuê'})
-                        .or(
-                          'ma_phong.eq.$newRoomCode,ma_phong.eq.P$cleanNew,ma_phong.eq.$cleanNew',
-                        );
-                  } catch (_) {}
-                } catch (_) {}
-              }
-            }
-          }
-        } catch (ePl) {
-          debugPrint('Lỗi kiểm tra phụ lục chuyển phòng: $ePl');
-        }
-
         if (!stillCurrent()) return;
         _hopDong = HopDongModel.fromJson(validContractMap);
 
@@ -480,20 +337,6 @@ class _ContractDetailScreenState extends State<_TenantContractDetails> {
 
           if (phongData != null) {
             _phong = RoomModel.fromJson(phongData);
-          } else {
-            final cleanP = _hopDong!.maPhong.replaceAll(RegExp(r'[^0-9]'), '');
-            final tangNum = cleanP.isNotEmpty ? cleanP[0] : '1';
-            _phong = RoomModel.fromJson({
-              'ma_phong': _hopDong!.maPhong.startsWith('P')
-                  ? _hopDong!.maPhong
-                  : 'P${_hopDong!.maPhong}',
-              'ten_hien_thi':
-                  'Phòng ${cleanP.isNotEmpty ? cleanP : _hopDong!.maPhong}',
-              'gia_thue': _hopDong!.giaThueThaoThuan,
-              'tang': int.tryParse(tangNum) ?? 1,
-              'trang_thai': 'Đang thuê',
-              'toa_nha': 'Tòa A',
-            });
           }
         }
 
@@ -561,11 +404,6 @@ class _ContractDetailScreenState extends State<_TenantContractDetails> {
         _urlChuKyBenA = contractData['chu_ky_ben_a'] as String?;
         _urlChuKyBenB = contractData['chu_ky_ben_b'] as String?;
 
-        // Tự động tải chữ ký Bên A lên Supabase nếu chưa có
-        if (_urlChuKyBenA == null || _urlChuKyBenA!.isEmpty) {
-          _khoiTaoChuKyBenATrenSupabase(db, _hopDong!.maHopDong);
-        }
-
         // 6. Tải danh sách các Phụ Lục Hợp Đồng đã ký của hợp đồng này
         try {
           final plData = await db
@@ -593,55 +431,6 @@ class _ContractDetailScreenState extends State<_TenantContractDetails> {
           : 'Chưa thể tải hợp đồng. Vui lòng kiểm tra kết nối và thử lại.';
     } finally {
       if (mounted) setState(() => _isLoading = false);
-    }
-  }
-
-  /// Tự động tải chữ ký Bên A lên Supabase và lưu vào bảng hop_dong
-  Future<void> _khoiTaoChuKyBenATrenSupabase(
-    SupabaseClient db,
-    String maHd,
-  ) async {
-    try {
-      final pngBytes = await ChuKyBenAMacDinhWidget.toPngBytes(
-        width: 800,
-        height: 320,
-      );
-      final fileName = 'chuky_${maHd}_ben_a.png';
-      final storagePath = 'hop_dong/$fileName';
-
-      String signatureData = '';
-      try {
-        await db.storage
-            .from('contracts')
-            .uploadBinary(
-              storagePath,
-              pngBytes,
-              fileOptions: const FileOptions(
-                contentType: 'image/png',
-                upsert: true,
-              ),
-            );
-        signatureData = db.storage.from('contracts').getPublicUrl(storagePath);
-      } catch (storageError) {
-        debugPrint(
-          'Storage bucket contracts chặn RLS, fallback lưu Base64 an toàn vào DB: $storageError',
-        );
-        final base64String = base64Encode(pngBytes);
-        signatureData = 'data:image/png;base64,$base64String';
-      }
-
-      await db
-          .from('hop_dong')
-          .update({'chu_ky_ben_a': signatureData})
-          .eq('ma_hop_dong', maHd);
-
-      if (mounted) {
-        setState(() {
-          _urlChuKyBenA = signatureData;
-        });
-      }
-    } catch (e) {
-      debugPrint('Lỗi tự động tải chữ ký Bên A lên Supabase: $e');
     }
   }
 
@@ -1111,22 +900,6 @@ class _ContractDetailScreenState extends State<_TenantContractDetails> {
       }
     }
 
-    if (imgChuKyA == null) {
-      try {
-        final byteData = await rootBundle.load(_defaultChuKyBenAAsset);
-        imgChuKyA = pw.MemoryImage(byteData.buffer.asUint8List());
-      } catch (e) {
-        debugPrint('Lỗi tải ảnh chữ ký mặc định Bên A từ asset: $e');
-        try {
-          final bytes = await ChuKyBenAMacDinhWidget.toPngBytes(
-            width: 800,
-            height: 320,
-          );
-          imgChuKyA = pw.MemoryImage(bytes);
-        } catch (_) {}
-      }
-    }
-
     if (_urlChuKyBenB != null && _urlChuKyBenB!.isNotEmpty) {
       try {
         if (_urlChuKyBenB!.startsWith('data:image')) {
@@ -1148,49 +921,66 @@ class _ContractDetailScreenState extends State<_TenantContractDetails> {
 
   // ─── 1. XUẤT PDF HỢP ĐỒNG THUÊ NHÀ Ở (12 ĐIỀU CHUẨN LUẬT KDBĐS 2023) ───
   Future<void> _xuatPdfHopDong() async {
-    if (!_kiemTraDonGia()) return;
-    if (mounted) {
-      ThongBaoHelper.hienToast(
-        context,
-        tieuDe: 'Đang tạo PDF Hợp Đồng',
-        noiDung: 'Đang xuất Hợp đồng thuê nhà ở 12 điều chuẩn pháp lý...',
-        type: ThongBaoType.thongTin,
-        duration: const Duration(seconds: 2),
-      );
-    }
-
+    if (_isExportingPdf) return;
+    _isExportingPdf = true;
+    final accountId = AuthService.currentUser?.maTaiKhoan;
+    bool sameAccount() => mounted && accountId != null &&
+        AuthService.currentUser?.maTaiKhoan == accountId &&
+        AuthService.currentUser?.isActive == true &&
+        AuthService.currentUser?.isTenant == true;
     try {
+      // Recheck ownership and reload persisted contract data before every export.
+      await _fetchContractData();
+      if (!sameAccount()) return;
+      if (_hopDong == null) {
+        throw UserMessageException(_errorMessage ?? 'Bạn chưa có hợp đồng thuê phòng.');
+      }
+      if (!_kiemTraDonGia()) return;
       final theme = await _napPdfTheme();
       final pdf = pw.Document(theme: theme);
-      final hd = _hopDong;
+      final hd = _hopDong!;
       final phong = _phong;
       final rep = _khachDaiDien;
 
       final chuKyMap = await _taiAnhChuKyHaiBen();
       final imgChuKyA = chuKyMap['benA'];
       final imgChuKyB = chuKyMap['benB'];
+      final daKyA = _urlChuKyBenA?.trim().isNotEmpty == true;
+      final daKyB = _urlChuKyBenB?.trim().isNotEmpty == true;
+      final chuaKy = !daKyA || !daKyB;
+      if ((daKyA && imgChuKyA == null) || (daKyB && imgChuKyB == null)) {
+        throw const UserMessageException('Chưa tải được chữ ký đã lưu. Vui lòng kiểm tra mạng và thử lại.');
+      }
+      final benChuaKy = [if (!daKyA) 'Bên A', if (!daKyB) 'Bên B'].join(' và ');
+
 
       final String tenPhong =
-          phong?.tenHienThi ?? 'Phòng ${phong?.maPhong ?? 'P203'}';
+          phong?.tenHienThi ?? 'Phòng ${hd.maPhong}';
       final String diaChiToaNha =
-          phong?.toaNha ??
-          'Kiêu Giang House, P. Hiệp Bình Chánh, TP. Thủ Đức, TP.HCM';
-      final String dienTich = '${phong?.dienTich ?? 28} m²';
+          phong?.toaNha ?? 'Chưa cập nhật';
+      final String dienTich = phong == null ? 'Chưa cập nhật' : '${phong.dienTich} m²';
       final String giaThueText =
-          '${FormatUtils.currency((hd?.giaThueThaoThuan ?? 3800000).toDouble())} đồng/tháng';
+          '${FormatUtils.currency((hd.giaThueThaoThuan).toDouble())} đồng/tháng';
       final String tienCocText =
-          '${FormatUtils.currency((hd?.tienDatCoc ?? 3800000).toDouble())} đồng';
-      final String thoiHanThue = hd?.thoiHanHopDongText ?? '12 tháng';
-      final String ngayBd = hd?.ngayBdFormatted ?? '01/01/2026';
-      final String ngayKt = hd?.ngayKtFormatted ?? '31/12/2026';
+          '${FormatUtils.currency((hd.tienDatCoc).toDouble())} đồng';
+      final String thoiHanThue = hd.thoiHanHopDongText;
+      final String ngayBd = hd.ngayBdFormatted;
+      final String ngayKt = hd.ngayKtFormatted;
       final noiThatStr = (phong?.noiThatSanCo ?? []).isNotEmpty
           ? phong!.noiThatSanCo.join(', ')
-          : 'Máy lạnh Inverter, Tủ lạnh riêng 130L, Nước nóng Ariston, Tủ áo, Bàn làm việc, Kệ bếp sinh hoạt, Khóa cổng vân tay AI';
+          : 'Chưa cập nhật';
 
       pdf.addPage(
         pw.MultiPage(
           theme: theme,
           pageFormat: PdfPageFormat.a4,
+          header: chuaKy ? (_) => pw.Container(
+            margin: const pw.EdgeInsets.only(bottom: 10),
+            child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
+              pw.Text('CHƯA KÝ', style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 12)),
+              pw.Text('Bản hợp đồng chưa đủ chữ ký. $benChuaKy chưa ký.', style: const pw.TextStyle(fontSize: 9)),
+            ]),
+          ) : null,
           margin: const pw.EdgeInsets.symmetric(horizontal: 32, vertical: 28),
           build: (pw.Context context) {
             return [
@@ -1223,7 +1013,7 @@ class _ContractDetailScreenState extends State<_TenantContractDetails> {
                     ),
                     pw.SizedBox(height: 2),
                     pw.Text(
-                      'Số: ${hd?.maHopDong ?? 'Chưa có'} / HĐTN-KG',
+                      'Số: ${hd.maHopDong} / HĐTN-KG',
                       style: const pw.TextStyle(
                         fontSize: 10,
                         color: PdfColors.grey700,
@@ -1378,7 +1168,7 @@ class _ContractDetailScreenState extends State<_TenantContractDetails> {
               _buildPdfArticle(
                 'Điều 3. Phương thức và thời hạn thanh toán',
                 '3.1. Phương thức thanh toán: Chuyển khoản ngân hàng (quét mã VietQR trên App Kiêu Giang) hoặc tiền mặt.\n'
-                    '3.2. Thời hạn thanh toán: Định kỳ chu kỳ ${hd?.chuKyThuTien ?? 1} tháng/lần, từ ngày 01 đến ngày 05 của mỗi tháng thanh toán.',
+                    '3.2. Thời hạn thanh toán: Định kỳ chu kỳ ${hd.chuKyThuTien} tháng/lần, từ ngày 01 đến ngày 05 của mỗi tháng thanh toán.',
               ),
               _buildPdfArticle(
                 'Điều 4. Thời hạn thuê nhà ở và thời điểm bàn giao',
@@ -1480,16 +1270,16 @@ class _ContractDetailScreenState extends State<_TenantContractDetails> {
                             ),
                           )
                         else
-                          pw.SizedBox(height: 60),
+                          pw.Container(height: 60, alignment: pw.Alignment.center, child: pw.Text('Chưa ký')),
                         pw.SizedBox(height: 4),
                         pw.Text(
-                          rep?.hoTenKhach ?? 'Bên B đã ký',
+                          rep?.hoTenKhach ?? 'Chưa cập nhật',
                           style: pw.TextStyle(
                             fontWeight: pw.FontWeight.bold,
                             fontSize: 9,
                           ),
                         ),
-                        if (_urlChuKyBenB != null && _urlChuKyBenB!.isNotEmpty)
+                        if (daKyB)
                           pw.Text(
                             '(Đã ký số điện tử)',
                             style: const pw.TextStyle(
@@ -1532,7 +1322,7 @@ class _ContractDetailScreenState extends State<_TenantContractDetails> {
                             ),
                           )
                         else
-                          pw.SizedBox(height: 60),
+                          pw.Container(height: 60, alignment: pw.Alignment.center, child: pw.Text('Chưa ký')),
                         pw.SizedBox(height: 4),
                         pw.Text(
                           'TRỊNH MỸ DUYÊN',
@@ -1558,10 +1348,11 @@ class _ContractDetailScreenState extends State<_TenantContractDetails> {
         ),
       );
 
+      if (!sameAccount()) return;
       await Printing.layoutPdf(
         onLayout: (PdfPageFormat format) async => pdf.save(),
         name:
-            'HopDongThueNha_${hd?.maHopDong ?? 'Chưa có'}_${phong?.maPhong ?? 'P203'}.pdf',
+            'HopDongThueNha_${hd.maHopDong}_${hd.maPhong}${chuaKy ? '_CHUA_KY' : ''}.pdf',
       );
     } catch (e, stack) {
       debugPrint('Lỗi xuất PDF hợp đồng: $e\n$stack');
@@ -1573,6 +1364,8 @@ class _ContractDetailScreenState extends State<_TenantContractDetails> {
           type: ThongBaoType.thatBai,
         );
       }
+    } finally {
+      _isExportingPdf = false;
     }
   }
 
@@ -2414,7 +2207,7 @@ class _ContractDetailScreenState extends State<_TenantContractDetails> {
           ),
           const SizedBox(height: 10),
           const Text(
-            'Ban Quản Lý đã ký duyệt hợp đồng. Bạn vui lòng đọc kỹ các điều khoản và ký xác nhận ở cuối trang để hoàn tất thủ tục nhận phòng.',
+            'Bạn có thể tải bản PDF chưa ký để đọc trước. Vui lòng kiểm tra các điều khoản và ký xác nhận ở cuối trang.',
             style: TextStyle(
               fontSize: 12,
               color: Color(0xFF475569),
@@ -4990,12 +4783,38 @@ class _ContractDetailScreenState extends State<_TenantContractDetails> {
   }
 
   /// Khu vực chữ ký Bên A: Mặc định sẵn chữ ký số của Ban Quản Lý, khóa đối với Bên B
+  Widget _buildStoredSignatureImage(String value) {
+    Widget unavailable() => const Center(child: Text('Chưa tải được chữ ký.'));
+    try {
+      if (value.startsWith('data:image')) {
+        return Image.memory(
+          base64Decode(value.split(',').last), height: 110,
+          width: double.infinity, fit: BoxFit.contain,
+          errorBuilder: (_, __, ___) => unavailable(),
+        );
+      }
+      return Image.network(value, height: 110, width: double.infinity,
+        fit: BoxFit.contain, errorBuilder: (_, __, ___) => unavailable());
+    } catch (_) { return unavailable(); }
+  }
+
   Widget _buildKhuVucChuKyBenA({
     required String tenNguoi,
     required String chucVu,
     required String ngayKy,
     required String? urlChuKy,
   }) {
+    if (urlChuKy == null || urlChuKy.trim().isEmpty) {
+      return Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          border: Border.all(color: const Color(0xFFE2E8F0)),
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Text('BÊN A — CHƯA KÝ\n$tenNguoi\nChữ ký sẽ hiển thị khi ban quản lý xác nhận.'),
+      );
+    }
     return Container(
       decoration: BoxDecoration(
         color: const Color(0xFFF0F9FF),
@@ -5122,24 +4941,10 @@ class _ContractDetailScreenState extends State<_TenantContractDetails> {
                       if (urlChuKy != null && urlChuKy.isNotEmpty)
                         ClipRRect(
                           borderRadius: BorderRadius.circular(10),
-                          child: urlChuKy.startsWith('data:image')
-                              ? Image.memory(
-                                  base64Decode(urlChuKy.split(',').last),
-                                  height: 110,
-                                  width: double.infinity,
-                                  fit: BoxFit.contain,
-                                )
-                              : Image.network(
-                                  urlChuKy,
-                                  height: 110,
-                                  width: double.infinity,
-                                  fit: BoxFit.contain,
-                                  errorBuilder: (context, error, stackTrace) =>
-                                      const ChuKyBenAMacDinhWidget(height: 110),
-                                ),
+                          child: _buildStoredSignatureImage(urlChuKy),
                         )
                       else
-                        const ChuKyBenAMacDinhWidget(height: 110),
+                        const Text('Chưa tải được chữ ký.'),
                     ],
                   ),
                 ),

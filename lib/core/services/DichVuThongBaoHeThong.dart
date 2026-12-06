@@ -7,6 +7,91 @@ import 'notification_service_stub.dart'
 /// Dịch vụ thông báo toàn diện: Ngoài hệ thống (OS / Thanh thông báo điện thoại thiệt)
 /// và Trung tâm thông báo Cái Chuông trong ứng dụng
 class SystemNotificationService {
+  static String _accountId = '';
+  static String _contextId = '';
+  static int _version = 0;
+  static Future<void> _sessionReady = Future.value();
+  static Future<void> _osQueue = Future.value();
+  static String get accountId => _accountId;
+  static String _key(String kind, String account) =>
+      'kieugiang_${kind}_${Uri.encodeComponent(account)}';
+
+  static Future<void> setAccount(String? raw) {
+    final account = raw?.trim() ?? '';
+    if (account == _accountId) return _sessionReady;
+    _accountId = account;
+    _contextId = '';
+    final version = ++_version;
+    _sentNotificationTags.clear();
+    _readNotificationIds.clear();
+    danhSachThongBaoNotifier.value = [];
+    _osQueue = _osQueue
+        .then((_) async {
+          if (!kIsWeb && _isMobileInitialized) await _localNotif.cancelAll();
+        })
+        .catchError((_) {});
+    _sessionReady = () async {
+      await _osQueue;
+      final prefs = await SharedPreferences.getInstance();
+      if (_version != version || account.isEmpty) return;
+      _sentNotificationTags.addAll(
+        prefs.getStringList(_key('sent_notif_tags', account)) ?? [],
+      );
+      _readNotificationIds.addAll(
+        prefs.getStringList(_key('read_notif_ids', account)) ?? [],
+      );
+      danhSachThongBaoNotifier.value = danhSachThongBaoNotifier.value
+          .map(
+            (item) => {
+              ...item,
+              'da_doc':
+                  item['da_doc'] == true ||
+                  _readNotificationIds.contains(item['id']),
+            },
+          )
+          .toList();
+    }().catchError((_) {});
+    return _sessionReady;
+  }
+
+  static void setTenantContext(String contextId) {
+    if (_contextId == contextId) return;
+    _contextId = contextId;
+    danhSachThongBaoNotifier.value = [];
+    _osQueue = _osQueue
+        .then((_) async {
+          if (!kIsWeb && _isMobileInitialized) await _localNotif.cancelAll();
+        })
+        .catchError((_) {});
+  }
+
+  static void replaceTenantSnapshot(List<Map<String, dynamic>> rows) {
+    if (_accountId.isEmpty) return;
+    final retained = danhSachThongBaoNotifier.value
+        .where(
+          (row) =>
+              row['_source'] != 'tenant' &&
+              !row['id'].toString().startsWith('tb_table_'),
+        )
+        .toList();
+    final incoming = rows
+        .map(
+          (row) => {
+            ...row,
+            '_source': 'tenant',
+            'da_doc':
+                row['da_doc'] == true ||
+                _readNotificationIds.contains(row['id']),
+          },
+        )
+        .toList();
+    final ids = incoming.map((row) => row['id']).toSet();
+    danhSachThongBaoNotifier.value = [
+      ...incoming,
+      ...retained.where((row) => !ids.contains(row['id'])),
+    ];
+  }
+
   static bool _requested = false;
   static bool _isMobileInitialized = false;
   static final FlutterLocalNotificationsPlugin _localNotif =
@@ -96,30 +181,31 @@ class SystemNotificationService {
       final prefs = await SharedPreferences.getInstance();
       isNotificationEnabled =
           prefs.getBool('kieugiang_thong_bao_ung_dung') ?? true;
-      final sentList = prefs.getStringList('kieugiang_sent_notif_tags') ?? [];
-      _sentNotificationTags.addAll(sentList);
-
-      final readList = prefs.getStringList('kieugiang_read_notif_ids') ?? [];
-      _readNotificationIds.addAll(readList);
+      // Old device-wide read/sent flags have no trustworthy account owner.
+      await prefs.remove('kieugiang_sent_notif_tags');
+      await prefs.remove('kieugiang_read_notif_ids');
     } catch (e) {
       debugPrint('[NOTIF] Lỗi load persisted states: $e');
     }
   }
 
   static Future<void> _saveSentTag(String tag) async {
-    try {
-      _sentNotificationTags.add(tag);
-      final prefs = await SharedPreferences.getInstance();
-      final list = _sentNotificationTags.toList();
-      if (list.length > 100) {
-        list.removeRange(0, list.length - 100);
-      }
-      await prefs.setStringList('kieugiang_sent_notif_tags', list);
-    } catch (_) {}
+    final account = _accountId, version = _version;
+    await _sessionReady;
+    if (account.isEmpty || version != _version) return;
+    _sentNotificationTags.add(tag);
+    final list = _sentNotificationTags.toList();
+    if (list.length > 100) list.removeRange(0, list.length - 100);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(_key('sent_notif_tags', account), list);
   }
 
   /// Đánh dấu một thông báo đã đọc
   static Future<void> markAsRead(String id) async {
+    final account = _accountId, version = _version;
+    if (account.isEmpty) return;
+    await _sessionReady;
+    if (version != _version) return;
     _readNotificationIds.add(id);
     final current = List<Map<String, dynamic>>.from(
       danhSachThongBaoNotifier.value,
@@ -133,7 +219,7 @@ class SystemNotificationService {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setStringList(
-        'kieugiang_read_notif_ids',
+        _key('read_notif_ids', account),
         _readNotificationIds.toList(),
       );
     } catch (_) {}
@@ -141,6 +227,10 @@ class SystemNotificationService {
 
   /// Đánh dấu tất cả thông báo đã đọc
   static Future<void> markAllAsRead() async {
+    final account = _accountId, version = _version;
+    if (account.isEmpty) return;
+    await _sessionReady;
+    if (version != _version) return;
     final current = List<Map<String, dynamic>>.from(
       danhSachThongBaoNotifier.value,
     );
@@ -153,7 +243,7 @@ class SystemNotificationService {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setStringList(
-        'kieugiang_read_notif_ids',
+        _key('read_notif_ids', account),
         _readNotificationIds.toList(),
       );
     } catch (_) {}
@@ -169,6 +259,7 @@ class SystemNotificationService {
     DateTime? thoiGian,
     VoidCallback? onXem,
   }) {
+    if (_accountId.isEmpty) return;
     final current = List<Map<String, dynamic>>.from(
       danhSachThongBaoNotifier.value,
     );
@@ -236,6 +327,9 @@ class SystemNotificationService {
     VoidCallback? onXem,
     bool force = false,
   }) async {
+    final account = _accountId, version = _version, context = _contextId;
+    await _sessionReady;
+    if (account.isEmpty || version != _version || context != _contextId) return;
     try {
       // 1. TỰ ĐỘNG THÊM VÀO CÁI CHUÔNG TRONG APP
       addInAppNotification(
@@ -253,6 +347,7 @@ class SystemNotificationService {
         return;
       }
       await _saveSentTag(tag);
+      if (version != _version || context != _contextId) return;
 
       // Nếu người dùng đã tắt thông báo ứng dụng trong Cài đặt, không bắn cảnh báo ra hệ thống
       if (!isNotificationEnabled) {
@@ -306,14 +401,20 @@ class SystemNotificationService {
       );
 
       // ID cố định theo hash của tag để Android OS không bao giờ sinh ra 2 thông báo cùng lúc
-      final int notifId = tag.hashCode & 0x7FFFFFFF;
-      await _localNotif.show(
-        id: notifId,
-        title: title,
-        body: body,
-        notificationDetails: notifDetails,
-        payload: payload ?? tag,
-      );
+      final int notifId = (account + tag).hashCode & 0x7FFFFFFF;
+      _osQueue = _osQueue
+          .then((_) async {
+            if (version != _version || context != _contextId) return;
+            await _localNotif.show(
+              id: notifId,
+              title: title,
+              body: body,
+              notificationDetails: notifDetails,
+              payload: payload ?? tag,
+            );
+          })
+          .catchError((_) {});
+      await _osQueue;
       debugPrint(
         '[NOTIF] Đã bắn thông báo điện thoại thiệt thành công (id=$notifId, tag=$tag): $title',
       );

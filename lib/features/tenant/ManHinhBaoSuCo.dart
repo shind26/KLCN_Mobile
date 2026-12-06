@@ -1,5 +1,7 @@
+import 'package:nhatro_kieugiang/core/services/QuyenThaoTacCuDan.dart';
+import 'package:nhatro_kieugiang/core/services/DichVuHopDong.dart';
+import 'package:nhatro_kieugiang/core/services/GuiBaoCaoSuCo.dart';
 import 'package:nhatro_kieugiang/core/utils/ThongBaoLoi.dart';
-import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -49,7 +51,94 @@ class _ManHinhBaoSuCoState extends State<ManHinhBaoSuCo> {
   final List<Uint8List> _imageBytesList = [];
   final ImagePicker _picker = ImagePicker();
 
+  ActiveTenantContext? _activeContext;
+  bool _checkingAccess = true;
+  String? _accessError;
+  String _roomName = '', _building = '';
+  String _draftIdentity = '';
+  String _screenAccount = '';
+  int _accessLoad = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _screenAccount = AuthService.currentUser?.maTaiKhoan ?? '';
+    AuthService.currentUserNotifier.addListener(_onAccountChanged);
+    _checkAccess();
+  }
+
+  void _onAccountChanged() {
+    if (!mounted ||
+        (AuthService.currentUser?.maTaiKhoan ?? '') == _screenAccount)
+      return;
+    _screenAccount = AuthService.currentUser?.maTaiKhoan ?? '';
+    _accessLoad++;
+    _moTaController.clear();
+    _imageBytesList.clear();
+    _pickedFiles.clear();
+    _draftIdentity = '';
+    setState(() {
+      _activeContext = null;
+      _checkingAccess = false;
+      _accessError = 'Phiên đăng nhập đã thay đổi. Vui lòng mở lại báo sự cố.';
+    });
+  }
+
+  Future<void> _checkAccess() async {
+    final version = ++_accessLoad;
+    final user = AuthService.currentUser;
+    bool current() =>
+        mounted &&
+        version == _accessLoad &&
+        AuthService.currentUser?.maTaiKhoan == user?.maTaiKhoan;
+    setState(() {
+      _checkingAccess = true;
+      _accessError = null;
+      _activeContext = null;
+    });
+    try {
+      final db = Supabase.instance.client;
+      final active = await requireActiveTenantContext(db, user);
+      if (!current()) return;
+      final room = await db
+          .from('phong')
+          .select('ma_phong,ten_hien_thi,toa_nha')
+          .eq('ma_phong', active.roomId)
+          .maybeSingle();
+      if (!current()) return;
+      if (room == null)
+        throw const ContractAccessException(
+          'Chưa xác nhận được thông tin phòng. Vui lòng liên hệ ban quản lý.',
+        );
+      final identity =
+          '${active.accountId}|${active.contractId}|${active.roomId}';
+      if (_draftIdentity.isNotEmpty && _draftIdentity != identity) {
+        _moTaController.clear();
+        _imageBytesList.clear();
+        _pickedFiles.clear();
+      }
+      _draftIdentity = identity;
+      setState(() {
+        _activeContext = active;
+        _roomName =
+            room['ten_hien_thi']?.toString() ?? 'Phòng ${active.roomId}';
+        _building = room['toa_nha']?.toString() ?? '';
+        _checkingAccess = false;
+      });
+    } catch (error) {
+      if (!current()) return;
+      setState(() {
+        _checkingAccess = false;
+        _accessError = userErrorMessage(
+          error,
+          fallback: 'Chưa thể kiểm tra quyền báo sự cố. Vui lòng thử lại.',
+        );
+      });
+    }
+  }
+
   Future<void> _pickImage() async {
+    if (_activeContext == null || _accessError != null || _isSubmitting) return;
     if (_imageBytesList.length >= 4) {
       ThongBaoHelper.hienToast(
         context,
@@ -94,6 +183,7 @@ class _ManHinhBaoSuCoState extends State<ManHinhBaoSuCo> {
                   );
                   if (xfile != null) {
                     final bytes = await xfile.readAsBytes();
+                    if (!mounted) return;
                     setState(() {
                       _pickedFiles.add(xfile);
                       _imageBytesList.add(bytes);
@@ -117,6 +207,7 @@ class _ManHinhBaoSuCoState extends State<ManHinhBaoSuCo> {
                   );
                   if (xfile != null) {
                     final bytes = await xfile.readAsBytes();
+                    if (!mounted) return;
                     setState(() {
                       _pickedFiles.add(xfile);
                       _imageBytesList.add(bytes);
@@ -132,143 +223,69 @@ class _ManHinhBaoSuCoState extends State<ManHinhBaoSuCo> {
   }
 
   Future<void> _submit() async {
+    if (_isSubmitting ||
+        _checkingAccess ||
+        _accessError != null ||
+        _activeContext == null)
+      return;
     if (!_formKey.currentState!.validate()) return;
-    if (_isSubmitting) return;
-
+    final active = _activeContext!;
+    final accessVersion = _accessLoad;
+    final user = AuthService.currentUser;
     setState(() => _isSubmitting = true);
-
     try {
-      final db = Supabase.instance.client;
-      final user = AuthService.currentUser;
-
-      // 1. Sinh mã sự cố tối đa 10 ký tự (chuẩn varchar(10) database)
-      final timestampStr = DateTime.now().millisecondsSinceEpoch.toString();
-      final maSuCo = 'SC${timestampStr.substring(timestampStr.length - 7)}';
-
-      // 2. Xác định mã phòng & mã khách báo
-      String maPhong = (widget.maPhong != null && widget.maPhong!.isNotEmpty)
-          ? widget.maPhong!
-          : 'P203';
-      String maKhach = '';
-
-      if (user != null && user.maTaiKhoan.isNotEmpty) {
-        try {
-          final kt = await db
-              .from('khach_thue')
-              .select('ma_khach')
-              .eq('ma_tai_khoan', user.maTaiKhoan)
-              .maybeSingle();
-          if (kt != null && kt['ma_khach'] != null) {
-            maKhach = kt['ma_khach'].toString();
-          }
-        } catch (_) {}
-      }
-
-      // Fallback: Tìm mã khách thuê đang có hợp đồng tại phòng này
-      if (maKhach.isEmpty) {
-        try {
-          final roomKt = await db
-              .from('hop_dong')
-              .select('chi_tiet_hop_dong_khach_thue(ma_khach)')
-              .eq('ma_phong', maPhong)
-              .eq('trang_thai', 'Còn hạn')
-              .maybeSingle();
-          final ct = roomKt?['chi_tiet_hop_dong_khach_thue'];
-          if (ct is List && ct.isNotEmpty) {
-            maKhach = ct[0]['ma_khach']?.toString() ?? '';
-          }
-        } catch (_) {}
-      }
-      if (maKhach.isEmpty) maKhach = 'KH_CU_DAN';
-
-      // 3. Xử lý lưu ảnh lên Supabase (Storage + Base64 fallback)
-      final List<String> listHinhAnh = [];
-      for (int i = 0; i < _imageBytesList.length; i++) {
-        final bytes = _imageBytesList[i];
-        String imgData = '';
-        try {
-          final storagePath = 'incidents/${maSuCo}_$i.jpg';
-          await db.storage
-              .from('contracts')
-              .uploadBinary(
-                storagePath,
-                bytes,
-                fileOptions: const FileOptions(
-                  contentType: 'image/jpeg',
-                  upsert: true,
-                ),
-              );
-          imgData = db.storage.from('contracts').getPublicUrl(storagePath);
-        } catch (storageError) {
-          // Lưu chuỗi Data URI Base64 trực tiếp vào database Supabase
-          final b64 = base64Encode(bytes);
-          imgData = 'data:image/jpeg;base64,$b64';
-        }
-        listHinhAnh.add(imgData);
-      }
-
-      // 4. Tạo payload nội dung có chứa mô tả và các ảnh
-      final noiDungJson = jsonEncode({
-        'mo_ta': _moTaController.text.trim(),
-        'hinh_anh': listHinhAnh,
-        'muc_do': _isEmergency ? 'Khẩn cấp' : 'Bình thường',
-        'ngay_tao': DateTime.now().toIso8601String(),
-      });
-
-      // 5. Ghi bản ghi vào bảng su_co_bao_tri trên Supabase
-      final rowData = {
-        'ma_su_co': maSuCo,
-        'danh_muc': _categories[_selectedCategoryIndex]['name'],
-        'noi_dung': noiDungJson,
-        'muc_do_uu_tien': _isEmergency ? 'Khẩn cấp' : 'Bình thường',
-        'chi_phi_sua_chua': 0,
-        'trang_thai': 'Chờ xử lý',
-        'ngay_bao_cao': DateTime.now().toIso8601String(),
-        'ma_phong': maPhong,
-        'ma_khach_bao': maKhach,
-      };
-
-      try {
-        await db.from('su_co_bao_tri').insert({
-          ...rowData,
-          if (listHinhAnh.isNotEmpty) 'hinh_anh': listHinhAnh.first,
-        });
-      } catch (_) {
-        await db.from('su_co_bao_tri').insert(rowData);
-      }
-
-      if (!mounted) return;
-      setState(() => _isSubmitting = false);
-
+      final result = await submitTenantIncident(
+        Supabase.instance.client,
+        user,
+        expectedContractId: active.contractId,
+        expectedRoomId: active.roomId,
+        category: _categories[_selectedCategoryIndex]['name'].toString(),
+        description: _moTaController.text,
+        emergency: _isEmergency,
+        images: List<Uint8List>.from(_imageBytesList),
+        isCurrent: () =>
+            mounted &&
+            accessVersion == _accessLoad &&
+            AuthService.currentUser?.maTaiKhoan == active.accountId &&
+            AuthService.currentUser?.isActive == true,
+      );
+      if (!mounted || AuthService.currentUser?.maTaiKhoan != active.accountId)
+        return;
       Navigator.pushReplacement(
         context,
         MaterialPageRoute(
           builder: (_) => ManHinhBaoSuCoThanhCong(
-            maPhieu: maSuCo,
-            tenPhong: widget.tenPhong,
-            toaNha: widget.toaNha,
+            maPhieu: result.id,
+            tenPhong: _roomName,
+            toaNha: _building,
             danhMuc: _categories[_selectedCategoryIndex]['name'],
             moTa: _moTaController.text.trim(),
-            danhSachAnh: listHinhAnh,
+            danhSachAnh: result.images,
           ),
         ),
       );
-    } catch (e) {
-      debugPrint('Lỗi gửi sự cố lên Supabase: $e');
-      if (mounted) {
-        setState(() => _isSubmitting = false);
-        ThongBaoHelper.hienToast(
-          context,
-          tieuDe: 'Lỗi gửi sự cố',
-          noiDung: userErrorMessage(e, fallback: 'Chưa thể gửi báo cáo sự cố. Vui lòng thử lại sau.'),
-          type: ThongBaoType.thatBai,
-        );
-      }
+    } catch (error) {
+      if (!mounted) return;
+      if (error is ContractAccessException)
+        setState(() => _accessError = error.message);
+      ThongBaoHelper.hienToast(
+        context,
+        tieuDe: 'Chưa thể gửi sự cố',
+        noiDung: userErrorMessage(
+          error,
+          fallback:
+              'Chưa thể gửi báo cáo sự cố. Vui lòng kiểm tra kết nối và lịch sử báo cáo trước khi thử lại.',
+        ),
+        type: ThongBaoType.thatBai,
+      );
+    } finally {
+      if (mounted) setState(() => _isSubmitting = false);
     }
   }
 
   @override
   void dispose() {
+    AuthService.currentUserNotifier.removeListener(_onAccountChanged);
     _moTaController.dispose();
     super.dispose();
   }
@@ -278,38 +295,64 @@ class _ManHinhBaoSuCoState extends State<ManHinhBaoSuCo> {
     return Scaffold(
       backgroundColor: _bg,
       appBar: _buildAppBar(),
-      body: SafeArea(
-        child: SingleChildScrollView(
-          physics: const BouncingScrollPhysics(),
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
-          child: Form(
-            key: _formKey,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                _buildCardThongTinPhong(),
-                const SizedBox(height: 16),
-                _buildPhanDanhMuc(),
-                const SizedBox(height: 16),
-                _buildCardMoTa(),
-                const SizedBox(height: 16),
-                _buildCardMucDo(),
-                const SizedBox(height: 16),
-                _buildCardHinhAnh(),
-                const SizedBox(height: 24),
-                _buildNutGui(),
-                const SizedBox(height: 10),
-                const Center(
-                  child: Text(
-                    '* Ban quản lý sẽ phản hồi và hẹn lịch sửa chữa trong vòng 24h.',
-                    style: TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
+      body: _checkingAccess
+          ? const Center(child: CircularProgressIndicator())
+          : _accessError != null
+          ? Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(_accessError!, textAlign: TextAlign.center),
+                    const SizedBox(height: 16),
+                    TextButton(
+                      onPressed: _checkAccess,
+                      child: const Text('Kiểm tra lại'),
+                    ),
+                    TextButton(
+                      onPressed: () => Navigator.maybePop(context),
+                      child: const Text('Quay lại'),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          : SafeArea(
+              child: SingleChildScrollView(
+                physics: const BouncingScrollPhysics(),
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+                child: Form(
+                  key: _formKey,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _buildCardThongTinPhong(),
+                      const SizedBox(height: 16),
+                      _buildPhanDanhMuc(),
+                      const SizedBox(height: 16),
+                      _buildCardMoTa(),
+                      const SizedBox(height: 16),
+                      _buildCardMucDo(),
+                      const SizedBox(height: 16),
+                      _buildCardHinhAnh(),
+                      const SizedBox(height: 24),
+                      _buildNutGui(),
+                      const SizedBox(height: 10),
+                      const Center(
+                        child: Text(
+                          '* Ban quản lý sẽ phản hồi và hẹn lịch sửa chữa trong vòng 24h.',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: Color(0xFF64748B),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-              ],
+              ),
             ),
-          ),
-        ),
-      ),
     );
   }
 
@@ -353,9 +396,7 @@ class _ManHinhBaoSuCoState extends State<ManHinhBaoSuCo> {
           ),
         ],
       ),
-      actions: const [
-        SizedBox(width: 48),
-      ],
+      actions: const [SizedBox(width: 48)],
     );
   }
 
@@ -387,7 +428,7 @@ class _ManHinhBaoSuCoState extends State<ManHinhBaoSuCo> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  widget.tenPhong,
+                  _roomName,
                   style: const TextStyle(
                     fontSize: 15,
                     fontWeight: FontWeight.bold,
@@ -396,7 +437,7 @@ class _ManHinhBaoSuCoState extends State<ManHinhBaoSuCo> {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  widget.toaNha,
+                  _building,
                   style: const TextStyle(
                     fontSize: 12,
                     color: Color(0xFF64748B),

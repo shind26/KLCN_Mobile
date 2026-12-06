@@ -536,7 +536,7 @@ class _RoomTransferSuccessScreenState extends State<RoomTransferSuccessScreen>
             _inspectorName = bql;
           }
         });
-        _dongBoDuyetChuyenPhongTuDong(record);
+        _taiThongTinPhongMoi(record['ma_phong_moi']?.toString());
         final maYeuCau =
             record["ma_yeu_cau"]?.toString() ?? widget.ticketCode ?? "";
         final approvalKey = 'yccp_${maYeuCau}_$st';
@@ -592,118 +592,6 @@ class _RoomTransferSuccessScreenState extends State<RoomTransferSuccessScreen>
         }
       }
     }
-  }
-
-  Future<void> _dongBoDuyetChuyenPhongTuDong(
-    Map<String, dynamic> record,
-  ) async {
-    try {
-      final db = Supabase.instance.client;
-      final maYeuCau =
-          record['ma_yeu_cau']?.toString() ?? widget.ticketCode ?? _ticketCode;
-      final recMaHD = record['ma_hop_dong_ht']?.toString() ??
-          record['ma_hop_dong']?.toString() ??
-          _maHopDong ??
-          'HD001';
-      final maPhongCu =
-          record['ma_phong_cu']?.toString() ?? widget.currentRoomNumber;
-      final maPhongMoi =
-          record['ma_phong_moi']?.toString() ??
-          _maPhongMoiFromDb ??
-          (widget.targetRoom["maPhong"]?.toString() ?? '');
-      if (recMaHD.isEmpty || maPhongMoi.isEmpty) return;
-
-      final giaPhongMoi =
-          (widget.targetRoom['giaThue'] as num?) ??
-          (widget.targetRoom['tienDatCoc'] as num?) ??
-          0;
-      final diffDeposit = record['tien_phat_sinh'] ?? 0;
-
-      final now = DateTime.now();
-      final ngayLapDateStr =
-          '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
-      final cleanHd = recMaHD.replaceAll(' ', '');
-      String maPhuLuc = 'PLCP_$cleanHd';
-      if (maPhuLuc.length > 25) {
-        maPhuLuc = maPhuLuc.substring(0, 25);
-      }
-
-      await db.from('phu_luc_hop_dong').upsert({
-        'ma_phu_luc': maPhuLuc,
-        'ngay_lap': ngayLapDateStr,
-        'noi_dung_dieu_chinh':
-            'Phụ lục chuyển đổi phòng từ $maPhongCu sang phòng $maPhongMoi theo phiếu yêu cầu chuyển phòng $maYeuCau. Tiền cọc được bảo lưu đầy đủ.',
-        'gia_thue_moi': giaPhongMoi,
-        'chenh_lech_tien_coc': diffDeposit,
-        'ngay_gia_han_den': ngayLapDateStr,
-        'ma_hop_dong': recMaHD,
-        'ma_phong_moi': maPhongMoi,
-        'trang_thai': 'Đã duyệt',
-      });
-
-      // 4. Cập nhật mã phòng mới và giá thuê mới vào bảng hop_dong
-      final updateHd = <String, dynamic>{'ma_phong': maPhongMoi};
-      if (giaPhongMoi > 0) {
-        updateHd['gia_thue_thoa_thuan'] = giaPhongMoi;
-      }
-      await db
-          .from('hop_dong')
-          .update(updateHd)
-          .eq('ma_hop_dong', recMaHD);
-
-      final cleanOld = maPhongCu.replaceAll(RegExp(r'[^0-9]'), '');
-      final cleanNew = maPhongMoi.replaceAll(RegExp(r'[^0-9]'), '');
-
-      // 5. Cập nhật trạng thái phòng: cũ -> Trống, mới -> Đang thuê
-      if (maPhongCu.isNotEmpty) {
-        try {
-          await db
-              .from('phong')
-              .update({'trang_thai': 'Trống'})
-              .or('ma_phong.eq.$maPhongCu,ma_phong.eq.P$cleanOld,ma_phong.eq.$cleanOld');
-        } catch (_) {}
-      }
-      try {
-        await db
-            .from('phong')
-            .update({'trang_thai': 'Đang thuê'})
-            .or('ma_phong.eq.$maPhongMoi,ma_phong.eq.P$cleanNew,ma_phong.eq.$cleanNew');
-      } catch (_) {}
-
-      // Cập nhật ma_phong trong khach_thue
-      try {
-        final hdRow = await db
-            .from('hop_dong')
-            .select('ma_khach_dai_dien')
-            .eq('ma_hop_dong', recMaHD)
-            .maybeSingle();
-        final maKhach = hdRow?['ma_khach_dai_dien']?.toString();
-        if (maKhach != null && maKhach.isNotEmpty) {
-          await db
-              .from('khach_thue')
-              .update({'ma_phong': maPhongMoi})
-              .eq('ma_khach', maKhach);
-        } else {
-          await db
-              .from('khach_thue')
-              .update({'ma_phong': maPhongMoi})
-              .or('ma_phong.eq.$maPhongCu,ma_phong.eq.P$cleanOld,ma_phong.eq.$cleanOld');
-        }
-      } catch (_) {}
-
-      try {
-        await db
-            .from('bien_ban_kiem_tra_phong')
-            .update({'trang_thai': 'Đã xác nhận'})
-            .eq('ma_yeu_cau', maYeuCau);
-      } catch (_) {}
-
-      // Không tự sinh hoặc thay đổi hóa đơn tiền phòng khi chuyển phòng trong tháng.
-      // Tiền phòng mới sẽ được BQL lập và gửi khi đến kỳ tính phí định kỳ tiếp theo.
-      debugPrint(
-        '[CHUYEN_PHONG] Đã hoàn tất chuyển phòng, không can thiệp hóa đơn kỳ hiện tại.',
-      );
-    } catch (_) {}
   }
 
   @override

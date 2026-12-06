@@ -1,9 +1,9 @@
+import 'package:nhatro_kieugiang/core/utils/ThongBaoLoi.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:nhatro_kieugiang/data/models/MoHinhNguoiDung.dart';
 
-class ContractAccessException implements Exception {
-  final String message;
-  const ContractAccessException(this.message);
+class ContractAccessException extends UserMessageException {
+  const ContractAccessException(super.message);
   @override
   String toString() => message;
 }
