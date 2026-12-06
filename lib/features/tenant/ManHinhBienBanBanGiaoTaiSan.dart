@@ -824,12 +824,14 @@ class _ManHinhBienBanBanGiaoTaiSanState
                             size: 18,
                           ),
                           SizedBox(width: 6),
-                          Text(
-                            'Ghi chú / Nhận xét của cư dân khi nhận phòng (Tùy chọn)',
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.bold,
-                              color: Color(0xFF334155),
+                          Expanded(
+                            child: Text(
+                              'Ghi chú / Nhận xét của cư dân khi nhận phòng (Tùy chọn)',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.bold,
+                                color: Color(0xFF334155),
+                              ),
                             ),
                           ),
                         ],
